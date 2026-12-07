@@ -211,6 +211,80 @@ build_schedule_df = build_current_season
 
 
 # ---------------------------------------------------------------------------
+# Result generation (predictions vs actual outcomes → MongoDB)
+# ---------------------------------------------------------------------------
+
+def generate_results(current_df: pd.DataFrame) -> None:
+    """Backfill the results collection (season accuracy on /status) for every
+    completed game in the current season — predictions vs actual outcomes."""
+    if not os.getenv("MONGODB_URI"):
+        return
+    try:
+        from nfl_database import log_results, get_db
+        if get_db() is None:
+            return
+    except Exception as e:
+        print(f"  ⚠ Could not connect to MongoDB for results: {e}")
+        return
+    try:
+        from nfl_predictor import NFLPredictor
+        predictor = NFLPredictor()
+    except Exception as e:
+        print(f"  ⚠ Could not load predictor: {e}")
+        return
+
+    completed = current_df.dropna(subset=["Rslt"]).copy()
+    completed = completed[completed["Home_Away"] == "Home"]   # one row per game
+    completed["Date"] = pd.to_datetime(completed["Date"])
+    completed["PF"] = pd.to_numeric(completed["PF"], errors="coerce")
+    completed["PA"] = pd.to_numeric(completed["PA"], errors="coerce")
+
+    dates = sorted(completed["Date"].dt.strftime("%Y-%m-%d").unique().tolist())
+    print(f"\n  Generating results for {len(dates)} completed game dates...")
+    total_games = total_correct = 0
+
+    for date_str in dates:
+        predictions_df = predictor.predict_date(date_str)
+        if predictions_df is None:
+            continue
+        pred_lookup = {"_".join(sorted([r["Home"], r["Away"]])): r
+                       for _, r in predictions_df.iterrows()}
+
+        results = []
+        for _, g in completed[completed["Date"].dt.strftime("%Y-%m-%d") == date_str].iterrows():
+            home, away, rslt = g["Team"], g["Opp"], g["Rslt"]
+            if rslt not in ("W", "L"):      # skip the rare tie (no moneyline win)
+                continue
+            pred = pred_lookup.get("_".join(sorted([home, away])))
+            if pred is None:
+                continue
+            actual_winner = home if rslt == "W" else away
+            correct = actual_winner == pred["Predicted_Winner"]
+            results.append({
+                "Time":             pred["Time"],
+                "Status":           "Final",
+                "Away":             away,
+                "Home":             home,
+                "Away_Score":       int(g["PA"]) if pd.notna(g["PA"]) else 0,
+                "Home_Score":       int(g["PF"]) if pd.notna(g["PF"]) else 0,
+                "Actual_Winner":    actual_winner,
+                "Predicted_Winner": pred["Predicted_Winner"],
+                "Home_Win_Prob":    pred["Home_Win_Prob"],
+                "Away_Win_Prob":    pred["Away_Win_Prob"],
+                "Correct":          correct,
+            })
+            total_games += 1
+            total_correct += int(correct)
+        if results:
+            log_results(date_str, results)
+
+    if total_games:
+        print(f"  ✓ Results stored: {total_games:,} games, {total_correct / total_games:.1%} accuracy")
+    else:
+        print("  ⚠ No results could be generated")
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 

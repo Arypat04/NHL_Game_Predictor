@@ -5,6 +5,8 @@ Keeps MongoDB fresh so the web app stays fast and its numbers current:
   - NHL: rebuild the CURRENT season (rich per-game stats) → upsert games +
     schedule, then log results (season accuracy on /status).
   - MLB: rebuild the CURRENT season → upsert schedule, log results.
+  - NFL: rebuild the CURRENT season (scores only, one call per week) → upsert
+    games + schedule, log results.
 
 The models are Elo (see elo.py) — a cheap one-pass rating rebuild with no
 training — so nothing here trains or caches a model. (The MLB starting-pitcher
@@ -64,10 +66,29 @@ def refresh_mlb() -> None:
         set_refresh_time()
 
 
+def refresh_nfl() -> None:
+    print("\n=== NFL: current season → MongoDB ===")
+    import nfl_scraper as S
+    from nfl_database import upsert_games, upsert_schedule
+
+    cur = S.build_current_season()
+    if cur.empty:
+        print("  (no current-season games available yet)")
+        return
+    print(f"  schedule: {upsert_schedule(cur):,} upserted")
+    done = cur[cur["Rslt"].notna()]
+    if not done.empty:
+        print(f"  games:    {upsert_games(done):,} upserted")
+    S.generate_results(cur)
+    from nfl_database import set_refresh_time
+    set_refresh_time()
+
+
 if __name__ == "__main__":
     if not os.getenv("MONGODB_URI"):
         print("MONGODB_URI not set — nothing to refresh.")
     else:
         refresh_nhl()
         refresh_mlb()
+        refresh_nfl()
         print("\n=== Weekly refresh done ===")

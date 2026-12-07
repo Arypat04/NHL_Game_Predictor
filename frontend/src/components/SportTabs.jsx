@@ -3,6 +3,7 @@ import { useRovingTablist } from "./roving"
 const SPORTS = [
   { key: "nhl", label: "NHL" },
   { key: "mlb", label: "MLB" },
+  { key: "nfl", label: "NFL" },
 ]
 
 export default function SportTabs({ selectedSport, onSportSelect }) {

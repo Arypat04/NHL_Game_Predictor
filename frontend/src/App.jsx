@@ -15,7 +15,8 @@ function App() {
 
   const params = () => new URLSearchParams(window.location.search)
   const getInitialDate = () => params().get("date") || todayStr
-  const getInitialSport = () => (params().get("sport") === "mlb" ? "mlb" : "nhl")
+  const getInitialSport = () =>
+    ["nhl", "mlb", "nfl"].includes(params().get("sport")) ? params().get("sport") : "nhl"
   const getInitialMode = () =>
     ["value", "confidence", "time"].includes(params().get("sort")) ? params().get("sort") : "value"
   const getInitialConf = () => {
