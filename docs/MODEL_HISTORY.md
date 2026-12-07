@@ -1,13 +1,22 @@
-# Model history — the old RandomForest model, and why Elo replaced it
+# Model history — three eras of the predictor, and why it ended at Elo
 
 Line Lab's current model is an Elo rating system ([`MODELING.md`](MODELING.md)).
-Before that it ran a **RandomForest-on-rolling-features** stack. This doc explains
-the old model on its own terms, then puts the two side by side and shows the
-measurement that settled the switch — the whole thing is a worked example of
-*choosing the simpler model when it wins out of sample*.
+It got there in three steps, each simpler than the last:
 
-The old code is not in the tree anymore (it would be dead weight), but it is
-preserved in git. To read it:
+| Era | Model | Features | Persistence | Where to read it |
+|---|---|---|---|---|
+| **1 — first Python version** | RF + GradientBoosting + XGBoost ensemble (0.2/0.4/0.4) | ~75 rolling box-score + rest/categorical | local `models.pkl` (joblib) | [`history/predictor.py`](history/predictor.py), [`history/train_and_evaluate.py`](history/train_and_evaluate.py) |
+| **2 — the RandomForest stack** | single calibrated RandomForest | ~75 rolling, search-tuned (+ MLB pitchers) | pickle cached in MongoDB | git `b5e35d0^` (see below) |
+| **3 — now** | Elo ratings (no ML) | two team ratings + margin + rest | none — rebuilt on load | [`../backend/elo.py`](../backend/elo.py) |
+
+The arc is the point: it started as a three-model ensemble on ~75 engineered
+features, got pared to a single RandomForest, and finally to **two numbers per
+team** — and the simplest version is the one that wins out of sample. This doc
+walks each era and shows the measurement that settled the final switch.
+
+**Snapshots you can open:** Era 1's two files are preserved verbatim in
+[`history/`](history/) (with a provenance banner — they are not live code). Era
+2 lives only in git; to read it:
 
 ```bash
 git show b5e35d0^:backend/nhl_matchup.py          # NHL feature builder
@@ -22,27 +31,59 @@ git checkout b5e35d0^ -- backend/                 # or check the whole thing out
 
 ---
 
-## At a glance
+## Iteration 1 — the first Python version (a three-model ensemble)
 
-| | **Old: RandomForest** | **New: Elo** |
-|---|---|---|
-| Unit of prediction | one row per game, ~75 engineered features | two team ratings (one float each) |
-| What it learns from | rolling box-score averages (offense, possession, special teams) | game results (+ margin, + rest) |
-| Fitting | train a calibrated RandomForest on historical games | no fit — ratings updated game-by-game in one pass |
-| Model artifact | a pickled sklearn model (~MB), cached in MongoDB | none — a dict of floats, rebuilt on load |
-| Cold start | load/retrain the pickle | load game logs, replay Elo (seconds) |
-| Tuning | exhaustive search over windows × features × model × params | ~6 interpretable params, walk-forward tuned |
-| Luck features (PDO/BABIP) | in the feature set | dropped |
-| NHL out-of-sample AUC | baseline | **+0.0095** vs the RF |
+This is the moment the project left the notebook: the first commit (`ee8b675`,
+*"initial commit"*, 2026-03-18), whose `train_and_evaluate.py` opens with the
+line **"Replaces Prediction.ipynb."** Both files are in
+[`history/`](history/) so you can show them directly.
 
-The headline: a model with **two numbers per team** matched or beat a model with
-**~75 features and a trained forest** — on the same held-out seasons — while
-erasing the training cost and the free-tier memory/cold-start problems the RF
-created.
+It was **NHL-only** and console-first (`predict_games("today")` printed a table) —
+no MLB, no FastAPI wiring, no de-vig, no market edges yet.
+
+### The model — a weighted three-model ensemble
+```python
+# three calibrated classifiers, blended by fixed weights
+RandomForestClassifier(n_estimators=726, max_depth=8, ...)       # weight 0.2
+GradientBoostingClassifier(n_estimators=331, learning_rate=0.013, ...)  # weight 0.4
+XGBClassifier(n_estimators=177, learning_rate=0.031, ...)        # weight 0.4
+ENSEMBLE_WEIGHTS = {"rf": 0.2, "gb": 0.4, "xgb": 0.4}
+```
+Each was wrapped in `CalibratedClassifierCV(cv=3, method="sigmoid")` and their
+probabilities were summed by weight — calibration was there from day one, because
+the goal was always a trustworthy *probability*, not just a pick.
+
+### Features — ~75, hand-built
+23 rolling box-score stats (offense, possession `CF%`/`FF%`, special teams,
+faceoffs, luck `PDO`) over **3/5/10**-game windows, plus categorical encodings
+(`Team_code`, `Opponent_code`, `Arena_code`, `Day_code`, `OT_code`) and
+hand-built rest flags (`days_rest`, `back_to_back`, `well_rested`). The
+leakage-safe `rolling(window, closed="left")` trick that every later version kept
+is already here.
+
+### Persistence — a local pickle
+Trained models were saved to a local **`models.pkl`** with `joblib`, guarded by a
+"retrain only if the training CSV is newer than the pickle" check (`_should_retrain`).
+This is the direct ancestor of Era 2's problem: once deployed to Render's
+ephemeral disk, that same pickle had to be pushed into MongoDB to survive a
+spin-down — the model cache that Elo eventually deleted entirely.
+
+### Evaluation
+A single temporal split at `2024-06-30`, printing per-model and ensemble
+precision / accuracy / AUC / Brier, a **calibration curve** (predicted vs actual
+win rate per bucket), per-team accuracy, and feature importance grouped by rolling
+window. The disciplined-evaluation instinct is visible from the start; Era 2
+formalized it into full walk-forward CV (`model_search.py`).
+
+> **What changed into Era 2:** the three-model ensemble was pared to a *single*
+> calibrated RandomForest (the search found GB/XGB didn't justify their cost),
+> MLB and starting-pitcher features were added, windows moved to 5/10/20, and the
+> local pickle became a MongoDB-cached one. Same shape (~75 features, trained
+> forest, calibrated) — leaner.
 
 ---
 
-## The old model in detail
+## Iteration 2 — the RandomForest stack (in detail)
 
 ### 1. Data shape — one row per game
 
@@ -139,7 +180,7 @@ only to carry a trained artifact across restarts.
 
 ---
 
-## The new model, in one paragraph
+## Iteration 3 — Elo (now), in one paragraph
 
 Elo gives every team a single rating (start 1500). Before a game, the home win
 probability is a logistic function of the rating gap plus a home-ice bump; after
@@ -188,13 +229,20 @@ easier to trust.
 
 ## Talking points (for walking someone through it)
 
-1. **Show the two data shapes.** 75 engineered features per game vs. one number
+1. **Open with the arc.** Three eras, each simpler: three-model ensemble →
+   single RandomForest → Elo. Complexity went *down*, accuracy didn't.
+2. **Show Era 1 ([`history/predictor.py`](history/predictor.py)).** "This is the
+   day it left the notebook" — a 3-model ensemble on ~75 features saved to a local
+   pickle. Point out calibration and the leakage-safe rolling were there from day
+   one.
+3. **Show the two data shapes.** ~75 engineered features per game vs. one number
    per team. That contrast is the whole story.
-2. **Show `model_search.py`'s conclusion**, not just its code: "we searched
+4. **Show `model_search.py`'s conclusion**, not just its code: "we searched
    hundreds of configs and the honest answer was *lean RF, and even that barely
    beats simple*." That's what justified trying Elo.
-3. **Show the result**, then the operational win. Lead with "+0.0095 AUC, and it
-   deleted the entire training/caching stack."
-4. **Land the general lesson:** engineered features that *feel* informative
+5. **Show the result**, then the operational win. Lead with "+0.0095 AUC, and it
+   deleted the entire training/caching stack" (the pickle that started as a local
+   file in Era 1 and became a MongoDB cache in Era 2).
+6. **Land the general lesson:** engineered features that *feel* informative
    (PDO, pitcher form, goalies) were largely redundant with a results-based team
    rating. Measure out of sample; prefer the model you can read.

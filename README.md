@@ -37,8 +37,10 @@ prediction date so a game never sees its own result.
 
 **Full write-up — model math, the survey of how NHL models are built, and the
 honest record of what did and didn't improve ours — is in
-[`docs/MODELING.md`](docs/MODELING.md). The earlier RandomForest model and why we
-replaced it are in [`docs/MODEL_HISTORY.md`](docs/MODEL_HISTORY.md).**
+[`docs/MODELING.md`](docs/MODELING.md). The project's three model eras (ensemble →
+RandomForest → Elo) and why each gave way to the next are in
+[`docs/MODEL_HISTORY.md`](docs/MODEL_HISTORY.md), with the first Python version
+preserved in [`docs/history/`](docs/history/).**
 
 ### Accuracy (walk-forward, 3 held-out seasons)
 
@@ -83,7 +85,8 @@ frontend/                 React + Vite UI (see docs/DESIGN.md for the design sys
 .github/workflows/        weekly refresh (free scheduled runner)
 docs/
   MODELING.md             current model + research reference
-  MODEL_HISTORY.md        the old RandomForest model and why Elo replaced it
+  MODEL_HISTORY.md        the three model eras (ensemble → RandomForest → Elo)
+  history/                preserved first Python version (ensemble + evaluator)
   DESIGN.md / PRODUCT.md  frontend design system / product brief
 ```
 
