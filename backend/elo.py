@@ -48,6 +48,11 @@ PARAMS = {
     # walk-forward via elo_evaluate; rest/bye handling is a later pass.
     "nfl": {"k": 20.0, "hfa": 48.0, "regress": 0.70, "mov_c": 1.0, "mov_d": 0.0,
             "rest_scale": 0.0, "rest_cap": 2},
+    # NBA: 82 games, strong home court (~0.60 → ~90 Elo pts), carries over well
+    # (less roster churn than NFL). rest term available (B2Bs matter) but starts
+    # at 0 — a tuning pass. Starting values, confirmed walk-forward via evaluate.
+    "nba": {"k": 20.0, "hfa": 90.0, "regress": 0.75, "mov_c": 1.0, "mov_d": 0.0,
+            "rest_scale": 0.0, "rest_cap": 2},
 }
 
 

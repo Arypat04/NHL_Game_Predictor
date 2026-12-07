@@ -4,6 +4,7 @@ const SPORTS = [
   { key: "nhl", label: "NHL" },
   { key: "mlb", label: "MLB" },
   { key: "nfl", label: "NFL" },
+  { key: "nba", label: "NBA" },
 ]
 
 export default function SportTabs({ selectedSport, onSportSelect }) {

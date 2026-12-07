@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from nhl_predictor import NHLPredictor
 from mlb_predictor import MLBPredictor
 from nfl_predictor import NFLPredictor
+from nba_predictor import NBAPredictor
 from nhl_teams import TEAM_NAME_TO_ABBREV as NHL_TEAM_NAME_TO_ABBREV
 from mlb_teams import (
     TEAM_NAME_TO_ABBREV as MLB_TEAM_NAME_TO_ABBREV,
@@ -20,6 +21,11 @@ from nfl_teams import (
     TEAM_NAME_TO_ABBREV as NFL_TEAM_NAME_TO_ABBREV,
     RELOCATION_MAP as NFL_RELOCATION_MAP,
     VALID_ABBREVS as NFL_VALID_ABBREVS,
+)
+from nba_teams import (
+    TEAM_NAME_TO_ABBREV as NBA_TEAM_NAME_TO_ABBREV,
+    RELOCATION_MAP as NBA_RELOCATION_MAP,
+    VALID_ABBREVS as NBA_VALID_ABBREVS,
 )
 
 load_dotenv()
@@ -49,6 +55,13 @@ SPORTS = {
         "results":       "nfl",
         "active":        True,
     },
+    "nba": {
+        "odds_sport":    "basketball_nba",
+        "team_name_map": NBA_TEAM_NAME_TO_ABBREV,
+        "predictor":     NBAPredictor,
+        "results":       "nba",
+        "active":        True,
+    },
 }
 
 # NHL gameState progression: FUT/PRE → LIVE → CRIT → OVER → FINAL → OFF. A game
@@ -65,6 +78,7 @@ ODDS_API_BASE = "https://api.the-odds-api.com/v4"
 NHL_API_BASE  = "https://api-web.nhle.com/v1"
 MLB_API_BASE  = "https://statsapi.mlb.com/api/v1"
 NFL_API_BASE  = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
+NBA_API_BASE  = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +315,8 @@ def get_status(request: Request, sport: str = "nhl"):
 def get_results(request: Request, date: str, sport: str = "nhl"):
     sport     = sport.lower()
     predictor = get_predictor(request, sport)
-    handler = {"nhl": _nhl_results, "mlb": _mlb_results, "nfl": _nfl_results}.get(sport)
+    handler = {"nhl": _nhl_results, "mlb": _mlb_results,
+               "nfl": _nfl_results, "nba": _nba_results}.get(sport)
     if handler is None:
         raise HTTPException(status_code=400, detail=f"No results handler for sport '{sport}'")
     return handler(date, predictor)
@@ -458,15 +473,16 @@ def _mlb_results(date: str, predictor) -> list:
     return results
 
 
-def _nfl_results(date: str, predictor) -> list:
-    """Live /results for NFL from ESPN's scoreboard (dates=YYYYMMDD). ESPN groups
-    games by their US broadcast day, which matches the Eastern dates the scraper
-    writes, so the matchup-key join to predictions lines up. State: post/completed
-    → Final, in → Live, pre → skipped."""
-    yyyymmdd = date.replace("-", "")
-    resp = requests.get(f"{NFL_API_BASE}/scoreboard", params={"dates": yyyymmdd}, timeout=10)
+def _espn_results(date: str, predictor, sport: str, base: str,
+                  relocation: dict, valid: set) -> list:
+    """Live /results from an ESPN scoreboard (dates=YYYYMMDD) — shared by NFL and
+    NBA. ESPN groups games by their US broadcast day, which matches the Eastern
+    dates the scrapers write, so the matchup-key join to predictions lines up.
+    State: post/completed → Final, in → Live, pre → skipped. Non-league events
+    (Pro Bowl, All-Star) and preseason are dropped via valid-abbrev + season.type."""
+    resp = requests.get(f"{base}/scoreboard", params={"dates": date.replace("-", "")}, timeout=10)
     if resp.status_code != 200:
-        raise HTTPException(status_code=resp.status_code, detail="NFL API error")
+        raise HTTPException(status_code=resp.status_code, detail=f"{sport.upper()} API error")
 
     events = resp.json().get("events", [])
     if not events:
@@ -483,19 +499,20 @@ def _nfl_results(date: str, predictor) -> list:
 
     results = []
     for ev in events:
+        if ev.get("season", {}).get("type") not in (2, 3):   # drop preseason/all-star
+            continue
         comp   = ev["competitions"][0]
         status = comp["status"]["type"]
-        state  = status.get("state", "")
-        if state == "pre":                       # not started → not a result yet
+        if status.get("state", "") == "pre":                 # not started → no result yet
             continue
         teams = {c["homeAway"]: c for c in comp["competitors"]}
         home_c, away_c = teams.get("home"), teams.get("away")
         if not (home_c and away_c):
             continue
-        home = NFL_RELOCATION_MAP.get(home_c["team"]["abbreviation"], home_c["team"]["abbreviation"])
-        away = NFL_RELOCATION_MAP.get(away_c["team"]["abbreviation"], away_c["team"]["abbreviation"])
-        if home not in NFL_VALID_ABBREVS or away not in NFL_VALID_ABBREVS:
-            continue   # Pro Bowl / all-star
+        home = relocation.get(home_c["team"]["abbreviation"], home_c["team"]["abbreviation"])
+        away = relocation.get(away_c["team"]["abbreviation"], away_c["team"]["abbreviation"])
+        if home not in valid or away not in valid:
+            continue
 
         try:
             home_score = int(float(home_c.get("score", 0)))
@@ -524,12 +541,21 @@ def _nfl_results(date: str, predictor) -> list:
 
     if os.getenv("MONGODB_URI") and results:
         try:
-            from nfl_database import log_results
-            log_results(date, results)
+            import_module(f"{sport}_database").log_results(date, results)
         except Exception:
             pass
 
     return results
+
+
+def _nfl_results(date: str, predictor) -> list:
+    return _espn_results(date, predictor, "nfl", NFL_API_BASE,
+                         NFL_RELOCATION_MAP, NFL_VALID_ABBREVS)
+
+
+def _nba_results(date: str, predictor) -> list:
+    return _espn_results(date, predictor, "nba", NBA_API_BASE,
+                         NBA_RELOCATION_MAP, NBA_VALID_ABBREVS)
 
 
 @app.get("/edges")
