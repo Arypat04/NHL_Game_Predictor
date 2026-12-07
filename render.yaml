@@ -7,10 +7,10 @@ services:
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
-    # No persistent disk: the free tier doesn't support one, so the filesystem is
-    # ephemeral and every spin-down loses the trained models. Instead they're
-    # cached in MongoDB (base_database.save_model/load_model) and restored on
-    # cold start in a couple of seconds rather than retrained.
+    # The model is Elo (a dict of floats rebuilt in one cheap pass over completed
+    # games) — there is no training, no pickled model, and no model cache, so the
+    # free tier's ephemeral filesystem is a non-issue. Warmup just loads the
+    # game data from MongoDB. Team/game data persists in MongoDB Atlas.
     envVars:
       - key: ODDS_API_KEY
         sync: false          # set manually in Render dashboard

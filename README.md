@@ -36,7 +36,9 @@ prediction date so a game never sees its own result.
 > **do not help** the moneyline — team ratings already price them in.
 
 **Full write-up — model math, the survey of how NHL models are built, and the
-honest record of what did and didn't improve ours — is in [`MODELING.md`](MODELING.md).**
+honest record of what did and didn't improve ours — is in
+[`docs/MODELING.md`](docs/MODELING.md). The earlier RandomForest model and why we
+replaced it are in [`docs/MODEL_HISTORY.md`](docs/MODEL_HISTORY.md).**
 
 ### Accuracy (walk-forward, 3 held-out seasons)
 
@@ -75,13 +77,14 @@ backend/
   {nhl,mlb}_database.py   per-sport collections and rename maps
   {nhl,mlb}_scraper.py    data collection (official APIs)
   {nhl,mlb}_predictor.py  load data, build ratings, predict
-  mlb_pitchers.py         per-pitcher rolling form (staged for future run-based markets)
   weekly_refresh.py       incremental MongoDB refresh
   tests/                  per-sport tests + shared data-integrity guards
-frontend/                 React + Vite UI (see DESIGN.md for the design system)
+frontend/                 React + Vite UI (see docs/DESIGN.md for the design system)
 .github/workflows/        weekly refresh (free scheduled runner)
-MODELING.md               model + research reference
-DESIGN.md / PRODUCT.md    frontend design system / product brief
+docs/
+  MODELING.md             current model + research reference
+  MODEL_HISTORY.md        the old RandomForest model and why Elo replaced it
+  DESIGN.md / PRODUCT.md  frontend design system / product brief
 ```
 
 ---

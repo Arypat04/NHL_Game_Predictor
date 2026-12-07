@@ -33,7 +33,7 @@ Thumbs.db
 .idea/
 
 # Impeccable design tooling (vendored skill ~21MB; local review artifacts).
-# DESIGN.md and PRODUCT.md are the committed outputs; the rest regenerates.
+# docs/DESIGN.md and docs/PRODUCT.md are the committed outputs; the rest regenerates.
 .claude/
 .impeccable/
 .github/agents/
