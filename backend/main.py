@@ -10,23 +10,43 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from nhl_predictor import NHLPredictor
 from mlb_predictor import MLBPredictor
+from nfl_predictor import NFLPredictor
 from nhl_teams import TEAM_NAME_TO_ABBREV as NHL_TEAM_NAME_TO_ABBREV
 from mlb_teams import (
     TEAM_NAME_TO_ABBREV as MLB_TEAM_NAME_TO_ABBREV,
     TEAM_ID_TO_ABBREV as MLB_TEAM_ID_TO_ABBREV,
 )
+from nfl_teams import (
+    TEAM_NAME_TO_ABBREV as NFL_TEAM_NAME_TO_ABBREV,
+    RELOCATION_MAP as NFL_RELOCATION_MAP,
+    VALID_ABBREVS as NFL_VALID_ABBREVS,
+)
 
 load_dotenv()
 
+# One row per sport — everything sport-specific lives here so the routes stay
+# generic. `predictor` is the class loaded at warmup; `results` names the handler
+# that builds the live /results view from that league's API.
 SPORTS = {
     "nhl": {
         "odds_sport":    "icehockey_nhl",
         "team_name_map": NHL_TEAM_NAME_TO_ABBREV,
+        "predictor":     NHLPredictor,
+        "results":       "nhl",
         "active":        True,
     },
     "mlb": {
         "odds_sport":    "baseball_mlb",
         "team_name_map": MLB_TEAM_NAME_TO_ABBREV,
+        "predictor":     MLBPredictor,
+        "results":       "mlb",
+        "active":        True,
+    },
+    "nfl": {
+        "odds_sport":    "americanfootball_nfl",
+        "team_name_map": NFL_TEAM_NAME_TO_ABBREV,
+        "predictor":     NFLPredictor,
+        "results":       "nfl",
         "active":        True,
     },
 }
@@ -44,6 +64,7 @@ STATE_MAP = {
 ODDS_API_BASE = "https://api.the-odds-api.com/v4"
 NHL_API_BASE  = "https://api-web.nhle.com/v1"
 MLB_API_BASE  = "https://statsapi.mlb.com/api/v1"
+NFL_API_BASE  = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
 
 
 # ---------------------------------------------------------------------------
@@ -62,10 +83,10 @@ def american_to_implied(odds: int) -> float:
 
 def get_predictor(request: Request, sport: str):
     sport = sport.lower()
-    if sport not in ("nhl", "mlb"):
-        raise HTTPException(status_code=400, detail=f"Unknown sport '{sport}'. Use 'nhl' or 'mlb'.")
-    predictor = (request.app.state.nhl_predictor if sport == "nhl"
-                 else request.app.state.mlb_predictor)
+    if sport not in SPORTS:
+        raise HTTPException(status_code=400,
+                            detail=f"Unknown sport '{sport}'. Use one of {list(SPORTS)}.")
+    predictor = getattr(request.app.state, f"{sport}_predictor", None)
     if predictor is None:
         raise HTTPException(status_code=503, detail="Model is still warming up — try again shortly.")
     return predictor
@@ -135,8 +156,7 @@ def calculate_season_accuracy(sport: str) -> dict:
     """Season accuracy from MongoDB results, with a clean zero fallback."""
     if os.getenv("MONGODB_URI"):
         try:
-            db_module = "nhl_database" if sport == "nhl" else "mlb_database"
-            stats = import_module(db_module).get_season_stats()
+            stats = import_module(f"{sport}_database").get_season_stats()
             if stats and stats["total_predictions"] > 0:
                 return {"accuracy": stats["season_accuracy"], "total": stats["total_predictions"]}
         except Exception as e:
@@ -160,7 +180,7 @@ def _warmup(app: FastAPI) -> None:
     MLB load left season accuracy permanently at 0.0%.)"""
     # Season stats read straight from MongoDB and don't need the predictors, so
     # do them first — the cards populate even if a model is still loading.
-    for sport in ("nhl", "mlb"):
+    for sport in SPORTS:
         try:
             stats = calculate_season_accuracy(sport)
             setattr(app.state, f"{sport}_accuracy", stats["accuracy"])
@@ -169,13 +189,13 @@ def _warmup(app: FastAPI) -> None:
         except Exception as e:
             print(f"⚠ {sport.upper()} season accuracy failed: {e}")
 
-    for sport, label, cls in (("nhl", "NHL", NHLPredictor), ("mlb", "MLB", MLBPredictor)):
+    for sport, cfg in SPORTS.items():
         try:
-            print(f"Loading {label} predictor...")
-            setattr(app.state, f"{sport}_predictor", cls())
-            print(f"✓ {label} predictor ready")
+            print(f"Loading {sport.upper()} predictor...")
+            setattr(app.state, f"{sport}_predictor", cfg["predictor"]())
+            print(f"✓ {sport.upper()} predictor ready")
         except Exception as e:
-            print(f"⚠ {label} predictor failed to load: {e}")
+            print(f"⚠ {sport.upper()} predictor failed to load: {e}")
 
     print("✓ Warmup complete\n")
 
@@ -183,10 +203,10 @@ def _warmup(app: FastAPI) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # sensible defaults so routes respond (503 for predictions) before warmup finishes
-    app.state.nhl_predictor = None
-    app.state.mlb_predictor = None
-    app.state.nhl_accuracy = 0.0; app.state.nhl_total = 0
-    app.state.mlb_accuracy = 0.0; app.state.mlb_total = 0
+    for sport in SPORTS:
+        setattr(app.state, f"{sport}_predictor", None)
+        setattr(app.state, f"{sport}_accuracy", 0.0)
+        setattr(app.state, f"{sport}_total", 0)
 
     threading.Thread(target=_warmup, args=(app,), daemon=True).start()
     yield
@@ -217,7 +237,7 @@ app.add_middleware(
 
 @app.get("/")
 def root():
-    return {"status": "Line Lab API is running", "sports": ["nhl", "mlb"]}
+    return {"status": "Line Lab API is running", "sports": list(SPORTS)}
 
 
 @app.get("/predictions")
@@ -245,11 +265,7 @@ def get_predictions(request: Request, date: str, sport: str = "nhl"):
 
     if os.getenv("MONGODB_URI"):
         try:
-            if sport == "nhl":
-                from nhl_database import log_predictions
-            else:
-                from mlb_database import log_predictions
-            log_predictions(date, payload)
+            import_module(f"{sport}_database").log_predictions(date, payload)
         except Exception:
             pass
 
@@ -262,8 +278,8 @@ def get_status(request: Request, sport: str = "nhl"):
     if sport not in SPORTS:
         raise HTTPException(status_code=400, detail=f"Unknown sport '{sport}'")
 
-    accuracy = request.app.state.nhl_accuracy if sport == "nhl" else request.app.state.mlb_accuracy
-    total    = request.app.state.nhl_total    if sport == "nhl" else request.app.state.mlb_total
+    accuracy = getattr(request.app.state, f"{sport}_accuracy", 0.0)
+    total    = getattr(request.app.state, f"{sport}_total", 0)
     # read fresh (tiny single-doc lookup on the cached connection) so a weekly
     # refresh shows up without waiting for the next cold start
     try:
@@ -285,9 +301,10 @@ def get_status(request: Request, sport: str = "nhl"):
 def get_results(request: Request, date: str, sport: str = "nhl"):
     sport     = sport.lower()
     predictor = get_predictor(request, sport)
-    if sport == "nhl":
-        return _nhl_results(date, predictor)
-    return _mlb_results(date, predictor)
+    handler = {"nhl": _nhl_results, "mlb": _mlb_results, "nfl": _nfl_results}.get(sport)
+    if handler is None:
+        raise HTTPException(status_code=400, detail=f"No results handler for sport '{sport}'")
+    return handler(date, predictor)
 
 
 def _nhl_results(date: str, predictor) -> list:
@@ -441,6 +458,80 @@ def _mlb_results(date: str, predictor) -> list:
     return results
 
 
+def _nfl_results(date: str, predictor) -> list:
+    """Live /results for NFL from ESPN's scoreboard (dates=YYYYMMDD). ESPN groups
+    games by their US broadcast day, which matches the Eastern dates the scraper
+    writes, so the matchup-key join to predictions lines up. State: post/completed
+    → Final, in → Live, pre → skipped."""
+    yyyymmdd = date.replace("-", "")
+    resp = requests.get(f"{NFL_API_BASE}/scoreboard", params={"dates": yyyymmdd}, timeout=10)
+    if resp.status_code != 200:
+        raise HTTPException(status_code=resp.status_code, detail="NFL API error")
+
+    events = resp.json().get("events", [])
+    if not events:
+        return []
+
+    predictions_df = predictor.predict_date(date)
+    if predictions_df is None:
+        return []
+
+    pred_lookup = {
+        "_".join(sorted([r["Home"], r["Away"]])): r
+        for _, r in predictions_df.iterrows()
+    }
+
+    results = []
+    for ev in events:
+        comp   = ev["competitions"][0]
+        status = comp["status"]["type"]
+        state  = status.get("state", "")
+        if state == "pre":                       # not started → not a result yet
+            continue
+        teams = {c["homeAway"]: c for c in comp["competitors"]}
+        home_c, away_c = teams.get("home"), teams.get("away")
+        if not (home_c and away_c):
+            continue
+        home = NFL_RELOCATION_MAP.get(home_c["team"]["abbreviation"], home_c["team"]["abbreviation"])
+        away = NFL_RELOCATION_MAP.get(away_c["team"]["abbreviation"], away_c["team"]["abbreviation"])
+        if home not in NFL_VALID_ABBREVS or away not in NFL_VALID_ABBREVS:
+            continue   # Pro Bowl / all-star
+
+        try:
+            home_score = int(float(home_c.get("score", 0)))
+            away_score = int(float(away_c.get("score", 0)))
+        except (TypeError, ValueError):
+            home_score = away_score = 0
+
+        pred = pred_lookup.get("_".join(sorted([home, away])))
+        if pred is None:
+            continue
+
+        actual_winner = home if home_score > away_score else away
+        results.append({
+            "Time":             pred["Time"],
+            "Status":           "Final" if status.get("completed") else "Live",
+            "Away":             away,
+            "Home":             home,
+            "Away_Score":       away_score,
+            "Home_Score":       home_score,
+            "Actual_Winner":    actual_winner,
+            "Predicted_Winner": pred["Predicted_Winner"],
+            "Home_Win_Prob":    pred["Home_Win_Prob"],
+            "Away_Win_Prob":    pred["Away_Win_Prob"],
+            "Correct":          actual_winner == pred["Predicted_Winner"],
+        })
+
+    if os.getenv("MONGODB_URI") and results:
+        try:
+            from nfl_database import log_results
+            log_results(date, results)
+        except Exception:
+            pass
+
+    return results
+
+
 @app.get("/edges")
 def get_edges(request: Request, date: str, sport: str = "nhl"):
     sport   = sport.lower()
@@ -560,11 +651,7 @@ def get_edges(request: Request, date: str, sport: str = "nhl"):
 
     if os.getenv("MONGODB_URI") and edges:
         try:
-            if sport == "nhl":
-                from nhl_database import log_edges
-            else:
-                from mlb_database import log_edges
-            log_edges(date, edges)
+            import_module(f"{sport}_database").log_edges(date, edges)
         except Exception:
             pass
 

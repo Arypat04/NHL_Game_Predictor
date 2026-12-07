@@ -43,6 +43,11 @@ PARAMS = {
             "rest_scale": 24.0, "rest_cap": 2},
     "mlb": {"k": 4.0, "hfa": 24.0, "regress": 0.70, "mov_c": 1.0, "mov_d": 0.001,
             "rest_scale": 0.0, "rest_cap": 2},
+    # NFL: few games/season, so a higher k and the standard ~48-pt home field
+    # (FiveThirtyEight's NFL Elo territory). Starting values — to be confirmed
+    # walk-forward via elo_evaluate; rest/bye handling is a later pass.
+    "nfl": {"k": 20.0, "hfa": 48.0, "regress": 0.70, "mov_c": 1.0, "mov_d": 0.0,
+            "rest_scale": 0.0, "rest_cap": 2},
 }
 
 

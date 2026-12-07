@@ -1,0 +1,252 @@
+"""
+NFL Scraper (ESPN public JSON)
+------------------------------
+Collects NFL data from ESPN's public scoreboard API — no website scraping, no
+key. Produces two CSVs / MongoDB collections, same shape as the other sports:
+
+  - nfl_matches_train.csv    (training window: Date/Team/Opp/PF/PA/Rslt/Season)
+  - nfl_matches_current.csv  (current season schedule + results)
+
+Data source (free, no key):
+  - site.api.espn.com/.../football/nfl/scoreboard?dates=<season>&seasontype=<t>&week=<n>
+    → one call returns every game of that week: teams, final scores, kickoff
+      time (UTC), and a status (pre / in / post + a `completed` flag).
+
+The Elo baseline only needs final scores (+ margin for the MOV multiplier) and
+dates (for scheduling / future rest tuning), so there is no play-by-play to
+reconstruct — each week is a single request. `seasontype` 2 = regular season
+(up to 18 weeks), 3 = playoffs. Non-NFL teams (the Pro Bowl's AFC/NFC rosters)
+are dropped automatically because their abbreviations aren't in VALID_ABBREVS.
+
+NFL season label = the START year (the 2023 season = label 2023), matching
+seasons.py. Kickoff timestamps are UTC; they're localized to US/Eastern before
+the game date is assigned, so a late Monday-night game stays on its real date.
+"""
+
+import os
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+
+from nfl_teams import ABBREV_TO_NAME, RELOCATION_MAP, VALID_ABBREVS
+from seasons import current_season, training_seasons
+
+BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR    = os.path.join(BASE_DIR, "../data")
+TRAIN_CSV   = os.path.join(DATA_DIR, "nfl_matches_train.csv")
+CURRENT_CSV = os.path.join(DATA_DIR, "nfl_matches_current.csv")
+load_dotenv(os.path.join(BASE_DIR, "../.env"))
+
+SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+ET = ZoneInfo("America/New_York")
+
+REG, POST = 2, 3           # ESPN seasontype values
+REG_WEEKS, POST_WEEKS = 18, 5
+HTTP_RETRIES = 3
+
+TRAINING_SEASONS = training_seasons("nfl")
+CURRENT_SEASON   = current_season("nfl")
+
+
+# ---------------------------------------------------------------------------
+# HTTP + parsing helpers
+# ---------------------------------------------------------------------------
+
+def api_get(params: dict) -> dict | None:
+    for attempt in range(HTTP_RETRIES):
+        try:
+            r = requests.get(SCOREBOARD, params=params, headers=HEADERS, timeout=15)
+            if r.status_code == 200:
+                return r.json()
+            print(f"  ⚠ {r.status_code}: {params}")
+        except requests.RequestException as e:
+            if attempt == HTTP_RETRIES - 1:
+                print(f"  ⚠ request error {params}: {e}")
+        time.sleep(1.5 * (attempt + 1))
+    return None
+
+
+def norm(abbrev: str) -> str:
+    return RELOCATION_MAP.get(abbrev, abbrev)
+
+
+def et_date_time(iso_utc: str) -> tuple[str, str]:
+    """ESPN UTC timestamp → (YYYY-MM-DD, '7:30 PM') in US/Eastern."""
+    if not iso_utc:
+        return "", ""
+    for fmt in ("%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            dt = datetime.strptime(iso_utc, fmt).replace(tzinfo=ZoneInfo("UTC")).astimezone(ET)
+            return dt.strftime("%Y-%m-%d"), dt.strftime("%I:%M %p").lstrip("0")
+        except ValueError:
+            continue
+    return "", ""
+
+
+def _parse_event(ev: dict) -> dict | None:
+    """One ESPN event → a flat game dict, or None if it isn't a real NFL game
+    (e.g. the Pro Bowl, whose teams aren't in VALID_ABBREVS)."""
+    comp = ev["competitions"][0]
+    status = comp["status"]["type"]
+    teams = {c["homeAway"]: c for c in comp["competitors"]}
+    home, away = teams.get("home"), teams.get("away")
+    if not (home and away):
+        return None
+    home_ab = norm(home["team"]["abbreviation"])
+    away_ab = norm(away["team"]["abbreviation"])
+    if home_ab not in VALID_ABBREVS or away_ab not in VALID_ABBREVS:
+        return None   # Pro Bowl / all-star / non-NFL event
+
+    date_et, time_et = et_date_time(ev.get("date", ""))
+    hs = _to_int(home.get("score"))
+    as_ = _to_int(away.get("score"))
+    completed = bool(status.get("completed"))
+    return {
+        "date": date_et, "time": time_et,
+        "home": home_ab, "away": away_ab,
+        "home_score": hs, "away_score": as_,
+        "completed": completed, "state": status.get("state", ""),
+    }
+
+
+def _to_int(v):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def _result(gf, ga) -> str | None:
+    if gf is None or ga is None:
+        return None
+    return "W" if gf > ga else ("L" if gf < ga else "T")
+
+
+# ---------------------------------------------------------------------------
+# Season enumeration
+# ---------------------------------------------------------------------------
+
+def enumerate_games(label: int) -> list[dict]:
+    """Every NFL game of a season (regular + playoffs) as flat dicts."""
+    games: list[dict] = []
+    for stype, nweeks in ((REG, REG_WEEKS), (POST, POST_WEEKS)):
+        for wk in range(1, nweeks + 1):
+            js = api_get({"dates": label, "seasontype": stype, "week": wk})
+            if not js:
+                continue
+            for ev in js.get("events", []):
+                g = _parse_event(ev)
+                if g:
+                    games.append(g)
+    return games
+
+
+def _two_rows(g: dict, label: int, schedule_only: bool = False) -> list[dict]:
+    """A game dict → one row per team (training/schedule schema). When a game is
+    played, each row carries that team's points-for/against and W/L/T."""
+    played = g["completed"] and g["home_score"] is not None and g["away_score"] is not None
+    rows = []
+    for team, opp, ha, pf, pa in (
+        (g["home"], g["away"], "Home", g["home_score"], g["away_score"]),
+        (g["away"], g["home"], "Away", g["away_score"], g["home_score"]),
+    ):
+        row = {
+            "Date": g["date"], "Time": g["time"], "Home_Away": ha,
+            "Team": team, "Opp": opp, "Opponent": ABBREV_TO_NAME.get(opp, opp),
+            "Season": label,
+            "Rslt": _result(pf, pa) if played else None,
+            "PF": pf if played else None,
+            "PA": pa if played else None,
+        }
+        rows.append(row)
+    return rows
+
+
+def scrape_season_gamelogs(label: int) -> pd.DataFrame:
+    """Completed games of a season, training schema (two rows per game)."""
+    rows = []
+    for g in enumerate_games(label):
+        if g["completed"] and g["home_score"] is not None:
+            rows.extend(_two_rows(g, label))
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df["Date"] = pd.to_datetime(df["Date"])
+        df = df.sort_values(["Team", "Date"]).reset_index(drop=True)
+    return df
+
+
+def scrape_training_seasons(years: list[int] = TRAINING_SEASONS) -> pd.DataFrame:
+    frames = []
+    for year in years:
+        print(f"\nScraping {year}...")
+        df = scrape_season_gamelogs(year)
+        if not df.empty:
+            frames.append(df)
+            print(f"  ✓ {year}: {len(df)} rows ({len(df) // 2} games), {df['Team'].nunique()} teams")
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def build_current_season(label: int = CURRENT_SEASON) -> pd.DataFrame:
+    """Current season: completed games (with scores) + schedule-only rows for
+    upcoming games (for the prediction game list)."""
+    rows = []
+    for g in enumerate_games(label):
+        rows.extend(_two_rows(g, label))
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df["Date"] = pd.to_datetime(df["Date"])
+        df = df.sort_values(["Team", "Date"]).reset_index(drop=True)
+        df.insert(0, "GP", df.groupby("Team").cumcount() + 1)
+    return df
+
+
+# build_schedule_df is an alias: the current-season frame already carries both
+# the schedule (future rows, Rslt=None) and results (completed rows).
+build_schedule_df = build_current_season
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    os.makedirs(DATA_DIR, exist_ok=True)
+
+    print(f"=== Scraping NFL training seasons {TRAINING_SEASONS[0]}–{TRAINING_SEASONS[-1]} (ESPN) ===")
+    training_df = scrape_training_seasons()
+    if not training_df.empty:
+        training_df.to_csv(TRAIN_CSV, index=False)
+        print(f"\n✓ Saved {TRAIN_CSV} ({len(training_df):,} rows, {training_df['Team'].nunique()} teams)")
+        if os.getenv("MONGODB_URI"):
+            try:
+                from nfl_database import upsert_games
+                print(f"  ✓ MongoDB games: {upsert_games(training_df):,} rows upserted")
+            except Exception as e:
+                print(f"  ⚠ MongoDB write failed: {e}")
+
+    print(f"\n=== Scraping current season ({CURRENT_SEASON}) (ESPN) ===")
+    current_df = build_current_season()
+    if not current_df.empty:
+        current_df.to_csv(CURRENT_CSV, index=False)
+        completed = current_df["Rslt"].notna().sum()
+        print(f"✓ Saved {CURRENT_CSV} ({len(current_df):,} rows, {completed} completed)")
+        if os.getenv("MONGODB_URI"):
+            try:
+                from nfl_database import upsert_games, upsert_schedule
+                done = current_df[current_df["Rslt"].notna()]
+                if not done.empty:
+                    print(f"  ✓ MongoDB games (current): {upsert_games(done):,} rows upserted")
+                print(f"  ✓ MongoDB schedule: {upsert_schedule(current_df):,} rows upserted")
+            except Exception as e:
+                print(f"  ⚠ MongoDB write failed: {e}")
+
+    print("\n=== Done ===")
+
+
+if __name__ == "__main__":
+    main()

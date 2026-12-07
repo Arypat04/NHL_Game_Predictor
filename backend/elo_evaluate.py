@@ -19,8 +19,9 @@ import elo
 TRAIN_CSV = {
     "nhl": "../data/nhl_matches_train.csv",
     "mlb": "../data/mlb_matches_train.csv",
+    "nfl": "../data/nfl_matches_train.csv",
 }
-SCORE_COLS = {"nhl": ("GF", "GA"), "mlb": ("R", "RA")}
+SCORE_COLS = {"nhl": ("GF", "GA"), "mlb": ("R", "RA"), "nfl": ("PF", "PA")}
 
 
 def evaluate(sport: str, n_test: int = 3) -> None:
