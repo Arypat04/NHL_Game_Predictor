@@ -27,12 +27,12 @@ import pandas as pd
 
 import elo
 from seasons import TRAIN_WINDOW
+from paths import DATA_DIR
 
 warnings.filterwarnings("ignore")
 
-BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
-TRAIN_CSV    = os.path.join(BASE_DIR, "../data/mlb_matches_train.csv")
-SCHEDULE_CSV = os.path.join(BASE_DIR, "../data/mlb_matches_current.csv")
+TRAIN_CSV    = os.path.join(DATA_DIR, "mlb_matches_train.csv")
+SCHEDULE_CSV = os.path.join(DATA_DIR, "mlb_matches_current.csv")
 
 
 def _load_team_data() -> pd.DataFrame:
@@ -41,7 +41,7 @@ def _load_team_data() -> pd.DataFrame:
     df = None
     if os.getenv("MONGODB_URI"):
         try:
-            from mlb_database import get_training_data
+            from .database import get_training_data
             loaded = get_training_data()
             if not loaded.empty:
                 print(f"  Loaded {len(loaded):,} team-game rows from MongoDB")
@@ -78,7 +78,7 @@ def _load_team_data() -> pd.DataFrame:
 def _load_schedule_data() -> pd.DataFrame:
     if os.getenv("MONGODB_URI"):
         try:
-            from mlb_database import get_schedule_df
+            from .database import get_schedule_df
             df = get_schedule_df()
             if not df.empty:
                 return df

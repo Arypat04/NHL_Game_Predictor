@@ -9,18 +9,18 @@ reads the training CSVs.
     python elo_evaluate.py          # both sports
     python elo_evaluate.py nhl      # one
 """
+import os
 import sys
 
 import pandas as pd
 from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_score
 
 import elo
+from paths import DATA_DIR
 
 TRAIN_CSV = {
-    "nhl": "../data/nhl_matches_train.csv",
-    "mlb": "../data/mlb_matches_train.csv",
-    "nfl": "../data/nfl_matches_train.csv",
-    "nba": "../data/nba_matches_train.csv",
+    s: os.path.join(DATA_DIR, f"{s}_matches_train.csv")
+    for s in ("nhl", "mlb", "nfl", "nba")
 }
 SCORE_COLS = {"nhl": ("GF", "GA"), "mlb": ("R", "RA"),
               "nfl": ("PF", "PA"), "nba": ("PTS", "PTS_OPP")}

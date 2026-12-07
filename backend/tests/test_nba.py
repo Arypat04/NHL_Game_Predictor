@@ -2,10 +2,10 @@
 
 import pytest
 
-import nba_database
+from sports.nba import database as nba_database
 from conftest import PUBLIC_PREDICTION_COLS, first_date_with_games
-from nba_predictor import NBAPredictor, SCHEDULE_CSV
-from nba_teams import RELOCATION_MAP, TEAM_NAME_TO_ABBREV, VALID_ABBREVS
+from sports.nba.predictor import NBAPredictor, SCHEDULE_CSV
+from sports.nba.teams import RELOCATION_MAP, TEAM_NAME_TO_ABBREV, VALID_ABBREVS
 
 
 @pytest.fixture(scope="module")

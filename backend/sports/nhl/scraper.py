@@ -36,15 +36,14 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
-from nhl_teams import ABBREV_TO_NAME, RELOCATION_MAP
+from .teams import ABBREV_TO_NAME, RELOCATION_MAP
 from seasons import current_season, training_seasons
+from paths import DATA_DIR, ENV_PATH
 
-BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR    = os.path.join(BASE_DIR, "../data")
 CACHE_DIR   = os.path.join(DATA_DIR, "nhl_cache")   # per-season checkpoints for resume
 TRAIN_CSV   = os.path.join(DATA_DIR, "nhl_matches_train.csv")
 CURRENT_CSV = os.path.join(DATA_DIR, "nhl_matches_current.csv")
-load_dotenv(os.path.join(BASE_DIR, "../.env"))
+load_dotenv(ENV_PATH)
 
 API_WEB = "https://api-web.nhle.com/v1"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
@@ -506,7 +505,7 @@ def generate_results(current_df: pd.DataFrame) -> None:
         return
 
     try:
-        from nhl_database import log_results, get_db
+        from .database import log_results, get_db
         db = get_db()
         if db is None:
             return
@@ -515,7 +514,7 @@ def generate_results(current_df: pd.DataFrame) -> None:
         return
 
     try:
-        from nhl_predictor import NHLPredictor, TEAM_NAME_TO_ABBREV
+        from .predictor import NHLPredictor, TEAM_NAME_TO_ABBREV
         predictor = NHLPredictor()
     except Exception as e:
         print(f"  ⚠ Could not load predictor: {e}")
@@ -620,7 +619,7 @@ if __name__ == "__main__":
         print(f"\n✓ Saved {TRAIN_CSV} ({len(training_df):,} rows, {training_df['Team'].nunique()} teams)")
         if os.getenv("MONGODB_URI"):
             try:
-                from nhl_database import upsert_games
+                from .database import upsert_games
                 print(f"  ✓ MongoDB games: {upsert_games(training_df):,} rows upserted")
             except Exception as e:
                 print(f"  ⚠ MongoDB write failed: {e}")
@@ -633,7 +632,7 @@ if __name__ == "__main__":
         print(f"✓ Saved {CURRENT_CSV} ({len(current_df):,} rows, {completed} completed)")
         if os.getenv("MONGODB_URI"):
             try:
-                from nhl_database import upsert_games, upsert_schedule
+                from .database import upsert_games, upsert_schedule
                 # rich completed current-season games → games collection, so the
                 # predictor's rolling features have real possession stats in-season
                 done = current_df.dropna(subset=["Rslt"])

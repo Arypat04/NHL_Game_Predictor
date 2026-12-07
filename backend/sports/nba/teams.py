@@ -1,7 +1,7 @@
 """
 NBA team constants — single source of truth.
 
-Imported by nba_predictor.py, nba_scraper.py and main.py. Abbreviations follow
+Imported by predictor.py, scraper.py and main.py. Abbreviations follow
 ESPN's scheme (the data source), which is non-standard for several teams
 (NY not NYK, SA not SAS, GS not GSW, NO not NOP, PHX, UTAH, BKN). The full names
 match what The Odds API returns, so /edges can map odds-team → abbrev.

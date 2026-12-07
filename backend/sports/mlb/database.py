@@ -133,7 +133,7 @@ def get_sp_starts() -> pd.DataFrame:
     return rows
 
 
-# -- module-level API (preserves existing `from mlb_database import ...`) -----
+# -- module-level API (function-style access, not db.method) ----------
 get_db            = db.get_db
 upsert_games      = db.upsert_games
 upsert_schedule   = db.upsert_schedule

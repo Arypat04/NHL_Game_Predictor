@@ -2,10 +2,10 @@
 
 import pytest
 
-import nhl_database
+from sports.nhl import database as nhl_database
 from conftest import PUBLIC_PREDICTION_COLS, first_date_with_games
-from nhl_predictor import NHLPredictor, SCHEDULE_CSV
-from nhl_teams import RELOCATION_MAP, TEAM_NAME_TO_ABBREV, VALID_ABBREVS
+from sports.nhl.predictor import NHLPredictor, SCHEDULE_CSV
+from sports.nhl.teams import RELOCATION_MAP, TEAM_NAME_TO_ABBREV, VALID_ABBREVS
 
 
 @pytest.fixture(scope="module")

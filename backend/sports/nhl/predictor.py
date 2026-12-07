@@ -26,14 +26,14 @@ import warnings
 import pandas as pd
 
 import elo
-from nhl_teams import TEAM_NAME_TO_ABBREV  # re-exported for scraper/main imports
+from .teams import TEAM_NAME_TO_ABBREV  # re-exported for scraper/main imports
 from seasons import TRAIN_WINDOW
+from paths import DATA_DIR
 
 warnings.filterwarnings("ignore")
 
-BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
-TRAIN_CSV    = os.path.join(BASE_DIR, "../data/nhl_matches_train.csv")
-SCHEDULE_CSV = os.path.join(BASE_DIR, "../data/nhl_matches_current.csv")
+TRAIN_CSV    = os.path.join(DATA_DIR, "nhl_matches_train.csv")
+SCHEDULE_CSV = os.path.join(DATA_DIR, "nhl_matches_current.csv")
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +46,7 @@ def _load_team_data() -> pd.DataFrame:
     df = None
     if os.getenv("MONGODB_URI"):
         try:
-            from nhl_database import get_training_data
+            from .database import get_training_data
             loaded = get_training_data()   # games collection incl. current season
             if not loaded.empty:
                 print(f"  Loaded {len(loaded):,} team-game rows from MongoDB")
@@ -86,7 +86,7 @@ def _load_team_data() -> pd.DataFrame:
 def _load_schedule_data() -> pd.DataFrame:
     if os.getenv("MONGODB_URI"):
         try:
-            from nhl_database import get_schedule_df
+            from .database import get_schedule_df
             df = get_schedule_df()
             if not df.empty:
                 return df

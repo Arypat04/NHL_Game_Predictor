@@ -60,11 +60,11 @@ db = BaseDatabase(
     schedule_rename=SCHEDULE_RENAME,
 )
 
-# -- module-level API (preserves existing `from nhl_database import ...`) -----
+# -- module-level API (function-style access, not db.method) ----------
 def get_game_keys() -> set[tuple[str, str]]:
     """Every stored ("YYYY-MM-DD", TEAM) pair in the games collection.
 
-    The weekly refresh runs on an ephemeral CI runner, so nhl_scraper's on-disk
+    The weekly refresh runs on an ephemeral CI runner, so the NHL scraper's on-disk
     cache is always empty and it would re-reconstruct the entire season (~2 API
     calls per game) every run. Seeding the skip-list from MongoDB instead makes
     the refresh incremental. Deliberately unfiltered by season: the collection

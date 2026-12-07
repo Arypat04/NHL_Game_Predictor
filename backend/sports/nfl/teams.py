@@ -1,7 +1,7 @@
 """
 NFL team constants — single source of truth.
 
-Imported by nfl_predictor.py, nfl_scraper.py and main.py so a team abbreviation
+Imported by predictor.py, scraper.py and main.py so a team abbreviation
 only ever needs to change in one place. Abbreviations follow ESPN's scheme (the
 data source); the full names match what The Odds API returns for moneyline
 odds, so /edges can map odds-team → abbrev.

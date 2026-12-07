@@ -2,10 +2,10 @@
 
 import pytest
 
-import mlb_database
+from sports.mlb import database as mlb_database
 from conftest import PUBLIC_PREDICTION_COLS, first_date_with_games
-from mlb_predictor import MLBPredictor, SCHEDULE_CSV
-from mlb_teams import TEAM_ID_TO_ABBREV, VALID_ABBREVS, VALID_TEAM_IDS
+from sports.mlb.predictor import MLBPredictor, SCHEDULE_CSV
+from sports.mlb.teams import TEAM_ID_TO_ABBREV, VALID_ABBREVS, VALID_TEAM_IDS
 
 
 @pytest.fixture(scope="module")

@@ -27,8 +27,8 @@ import os
 
 def refresh_nhl() -> None:
     print("\n=== NHL: current season → MongoDB ===")
-    import nhl_scraper as S
-    from nhl_database import get_game_keys, upsert_games, upsert_schedule
+    import sports.nhl.scraper as S
+    from sports.nhl.database import get_game_keys, upsert_games, upsert_schedule
     from seasons import current_season
 
     label = current_season("nhl")
@@ -51,27 +51,27 @@ def refresh_nhl() -> None:
         print(f"  games:    {upsert_games(fresh):,} upserted")
 
     S.generate_results(sched)
-    from nhl_database import set_refresh_time
+    from sports.nhl.database import set_refresh_time
     set_refresh_time()
 
 
 def refresh_mlb() -> None:
     print("\n=== MLB: current season → MongoDB ===")
-    import mlb_scraper as S
-    from mlb_database import upsert_schedule
+    import sports.mlb.scraper as S
+    from sports.mlb.database import upsert_schedule
 
     cur = S.scrape_current_season()
     if not cur.empty:
         print(f"  schedule: {upsert_schedule(cur):,} upserted")
         S.generate_results(cur)
-        from mlb_database import set_refresh_time
+        from sports.mlb.database import set_refresh_time
         set_refresh_time()
 
 
 def refresh_nfl() -> None:
     print("\n=== NFL: current season → MongoDB ===")
-    import nfl_scraper as S
-    from nfl_database import upsert_games, upsert_schedule
+    import sports.nfl.scraper as S
+    from sports.nfl.database import upsert_games, upsert_schedule
 
     cur = S.build_current_season()
     if cur.empty:
@@ -82,14 +82,14 @@ def refresh_nfl() -> None:
     if not done.empty:
         print(f"  games:    {upsert_games(done):,} upserted")
     S.generate_results(cur)
-    from nfl_database import set_refresh_time
+    from sports.nfl.database import set_refresh_time
     set_refresh_time()
 
 
 def refresh_nba() -> None:
     print("\n=== NBA: current season → MongoDB ===")
-    import nba_scraper as S
-    from nba_database import upsert_games, upsert_schedule
+    import sports.nba.scraper as S
+    from sports.nba.database import upsert_games, upsert_schedule
 
     cur = S.build_current_season()
     if cur.empty:
@@ -100,7 +100,7 @@ def refresh_nba() -> None:
     if not done.empty:
         print(f"  games:    {upsert_games(done):,} upserted")
     S.generate_results(cur)
-    from nba_database import set_refresh_time
+    from sports.nba.database import set_refresh_time
     set_refresh_time()
 
 

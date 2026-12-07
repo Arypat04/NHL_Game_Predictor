@@ -3,7 +3,7 @@ MongoDB database layer for NFL.
 
 Thin configuration over BaseDatabase (all real logic lives there). NFL's Elo
 baseline only needs scores, so the schema is minimal: points-for / points-against
-and the game context. Mirrors nhl_database.py / mlb_database.py so main.py and
+and the game context. Mirrors the other sports' database.py so main.py and
 the weekly refresh treat every sport the same way.
 
 Collections: games, schedule, results, predictions, edges.
@@ -42,7 +42,7 @@ db = BaseDatabase(
     schedule_rename=SCHEDULE_RENAME,
 )
 
-# -- module-level API (preserves `from nfl_database import ...`) --------------
+# -- module-level API (function-style access, not db.method) ----------
 def get_game_keys() -> set[tuple[str, str]]:
     """Every stored ("YYYY-MM-DD", TEAM) pair in the games collection, so the
     weekly refresh (ephemeral CI runner, no on-disk cache) only fetches games

@@ -22,15 +22,14 @@ import requests
 import pandas as pd
 from dotenv import load_dotenv
 
-from mlb_teams import TEAM_ID_TO_ABBREV, VALID_TEAM_IDS
+from .teams import TEAM_ID_TO_ABBREV, VALID_TEAM_IDS
 from seasons import current_season, training_seasons
+from paths import DATA_DIR, ENV_PATH
 
-BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR    = os.path.join(BASE_DIR, "../data")
 TRAIN_CSV   = os.path.join(DATA_DIR, "mlb_matches_train.csv")
 CURRENT_CSV = os.path.join(DATA_DIR, "mlb_matches_current.csv")
 
-load_dotenv(os.path.join(BASE_DIR, "../.env"))
+load_dotenv(ENV_PATH)
 
 API_BASE = "https://statsapi.mlb.com/api/v1"
 
@@ -271,7 +270,7 @@ def generate_results(current_df: pd.DataFrame) -> None:
         return
 
     try:
-        from mlb_database import log_results, get_db
+        from .database import log_results, get_db
         if get_db() is None:
             return
     except Exception as e:
@@ -279,7 +278,7 @@ def generate_results(current_df: pd.DataFrame) -> None:
         return
 
     try:
-        from mlb_predictor import MLBPredictor
+        from .predictor import MLBPredictor
         predictor = MLBPredictor()
     except Exception as e:
         print(f"  ⚠ Could not load predictor: {e}")
@@ -336,7 +335,7 @@ def generate_results(current_df: pd.DataFrame) -> None:
             total += 1
 
         if results:
-            from mlb_database import log_results
+            from .database import log_results
             log_results(date_str, results)
 
     if total:
@@ -356,7 +355,7 @@ if __name__ == "__main__":
         print(f"\n✓ Saved {TRAIN_CSV} ({len(training_df):,} rows, {training_df['Team'].nunique()} teams)")
         if os.getenv("MONGODB_URI"):
             try:
-                from mlb_database import upsert_games
+                from .database import upsert_games
                 n = upsert_games(training_df)
                 print(f"  ✓ MongoDB mlb_games: {n:,} rows upserted")
             except Exception as e:
@@ -370,7 +369,7 @@ if __name__ == "__main__":
         print(f"✓ Saved {CURRENT_CSV} ({len(current_df):,} rows, {current_df['Team'].nunique()} teams)")
         if os.getenv("MONGODB_URI"):
             try:
-                from mlb_database import upsert_schedule
+                from .database import upsert_schedule
                 n = upsert_schedule(current_df)
                 print(f"  ✓ MongoDB mlb_schedule: {n:,} rows upserted")
             except Exception as e:

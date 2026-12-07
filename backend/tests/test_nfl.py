@@ -2,10 +2,10 @@
 
 import pytest
 
-import nfl_database
+from sports.nfl import database as nfl_database
 from conftest import PUBLIC_PREDICTION_COLS, first_date_with_games
-from nfl_predictor import NFLPredictor, SCHEDULE_CSV
-from nfl_teams import RELOCATION_MAP, TEAM_NAME_TO_ABBREV, VALID_ABBREVS
+from sports.nfl.predictor import NFLPredictor, SCHEDULE_CSV
+from sports.nfl.teams import RELOCATION_MAP, TEAM_NAME_TO_ABBREV, VALID_ABBREVS
 
 
 @pytest.fixture(scope="module")

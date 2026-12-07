@@ -125,9 +125,10 @@ The predictors work without MongoDB, falling back to the CSVs in `data/`.
 ### Collecting / refreshing data
 
 ```bash
-python backend/nhl_scraper.py     # full history (resumable, cached per season)
-python backend/mlb_scraper.py
-python backend/weekly_refresh.py  # incremental — only games not already stored
+cd backend
+python -m sports.nhl.scraper   # full history (resumable, cached per season)
+python -m sports.mlb.scraper   # (also sports.nfl.scraper, sports.nba.scraper)
+python weekly_refresh.py       # incremental — only games not already stored
 ```
 
 `weekly_refresh.py` runs **every Monday on GitHub Actions** (free). It only fetches

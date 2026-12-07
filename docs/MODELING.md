@@ -1,9 +1,10 @@
 # Modeling — Line Lab
 
 How the prediction models work, the research behind them, and the honest record
-of what has and hasn't improved them. For the code, see `backend/elo.py`,
-`backend/nhl_predictor.py`, `backend/mlb_predictor.py`, and the walk-forward
-evaluator `backend/elo_evaluate.py`.
+of what has and hasn't improved them. For the code, see `backend/elo.py`, each
+sport's predictor under `backend/sports/<sport>/predictor.py` (e.g.
+`backend/sports/nhl/predictor.py`), and the walk-forward evaluator
+`backend/elo_evaluate.py`.
 
 ---
 

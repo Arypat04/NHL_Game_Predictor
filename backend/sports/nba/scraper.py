@@ -28,14 +28,13 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
-from nba_teams import ABBREV_TO_NAME, RELOCATION_MAP, VALID_ABBREVS
+from .teams import ABBREV_TO_NAME, RELOCATION_MAP, VALID_ABBREVS
 from seasons import current_season, training_seasons
+from paths import DATA_DIR, ENV_PATH
 
-BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR    = os.path.join(BASE_DIR, "../data")
 TRAIN_CSV   = os.path.join(DATA_DIR, "nba_matches_train.csv")
 CURRENT_CSV = os.path.join(DATA_DIR, "nba_matches_current.csv")
-load_dotenv(os.path.join(BASE_DIR, "../.env"))
+load_dotenv(ENV_PATH)
 
 SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
@@ -226,14 +225,14 @@ def generate_results(current_df: pd.DataFrame) -> None:
     if not os.getenv("MONGODB_URI"):
         return
     try:
-        from nba_database import log_results, get_db
+        from .database import log_results, get_db
         if get_db() is None:
             return
     except Exception as e:
         print(f"  ⚠ Could not connect to MongoDB for results: {e}")
         return
     try:
-        from nba_predictor import NBAPredictor
+        from .predictor import NBAPredictor
         predictor = NBAPredictor()
     except Exception as e:
         print(f"  ⚠ Could not load predictor: {e}")
@@ -303,7 +302,7 @@ def main() -> None:
         print(f"\n✓ Saved {TRAIN_CSV} ({len(training_df):,} rows, {training_df['Team'].nunique()} teams)")
         if os.getenv("MONGODB_URI"):
             try:
-                from nba_database import upsert_games
+                from .database import upsert_games
                 print(f"  ✓ MongoDB games: {upsert_games(training_df):,} rows upserted")
             except Exception as e:
                 print(f"  ⚠ MongoDB write failed: {e}")
@@ -316,7 +315,7 @@ def main() -> None:
         print(f"✓ Saved {CURRENT_CSV} ({len(current_df):,} rows, {completed} completed)")
         if os.getenv("MONGODB_URI"):
             try:
-                from nba_database import upsert_games, upsert_schedule
+                from .database import upsert_games, upsert_schedule
                 done = current_df[current_df["Rslt"].notna()]
                 if not done.empty:
                     print(f"  ✓ MongoDB games (current): {upsert_games(done):,} rows upserted")

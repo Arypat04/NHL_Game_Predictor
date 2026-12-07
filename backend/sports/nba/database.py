@@ -40,7 +40,7 @@ db = BaseDatabase(
     schedule_rename=SCHEDULE_RENAME,
 )
 
-# -- module-level API (preserves `from nba_database import ...`) --------------
+# -- module-level API (function-style access, not db.method) ----------
 def get_game_keys() -> set[tuple[str, str]]:
     import pandas as pd
 

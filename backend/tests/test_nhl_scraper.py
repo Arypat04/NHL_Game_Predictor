@@ -14,8 +14,8 @@ import socket
 import pandas as pd
 import pytest
 
-import nhl_scraper as s
-from nhl_predictor import TRAIN_CSV
+import sports.nhl.scraper as s
+from sports.nhl.predictor import TRAIN_CSV
 
 
 # -- offline pure-function tests ---------------------------------------------

@@ -1,7 +1,7 @@
 """
 MLB team constants — single source of truth.
 
-Imported by mlb_predictor.py, mlb_scraper.py and main.py so a team
+Imported by predictor.py, scraper.py and main.py so a team
 abbreviation only ever needs to change in one place.
 
 Team IDs are authoritative from the MLB Stats API (/teams?sportId=1).

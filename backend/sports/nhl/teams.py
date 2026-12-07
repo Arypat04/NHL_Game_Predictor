@@ -1,7 +1,7 @@
 """
 NHL team constants — single source of truth.
 
-Imported by nhl_predictor.py, nhl_scraper.py and main.py so a team
+Imported by predictor.py, scraper.py and main.py so a team
 abbreviation only ever needs to change in one place.
 """
 

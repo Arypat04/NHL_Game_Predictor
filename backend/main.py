@@ -8,21 +8,21 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from nhl_predictor import NHLPredictor
-from mlb_predictor import MLBPredictor
-from nfl_predictor import NFLPredictor
-from nba_predictor import NBAPredictor
-from nhl_teams import TEAM_NAME_TO_ABBREV as NHL_TEAM_NAME_TO_ABBREV
-from mlb_teams import (
+from sports.nhl.predictor import NHLPredictor
+from sports.mlb.predictor import MLBPredictor
+from sports.nfl.predictor import NFLPredictor
+from sports.nba.predictor import NBAPredictor
+from sports.nhl.teams import TEAM_NAME_TO_ABBREV as NHL_TEAM_NAME_TO_ABBREV
+from sports.mlb.teams import (
     TEAM_NAME_TO_ABBREV as MLB_TEAM_NAME_TO_ABBREV,
     TEAM_ID_TO_ABBREV as MLB_TEAM_ID_TO_ABBREV,
 )
-from nfl_teams import (
+from sports.nfl.teams import (
     TEAM_NAME_TO_ABBREV as NFL_TEAM_NAME_TO_ABBREV,
     RELOCATION_MAP as NFL_RELOCATION_MAP,
     VALID_ABBREVS as NFL_VALID_ABBREVS,
 )
-from nba_teams import (
+from sports.nba.teams import (
     TEAM_NAME_TO_ABBREV as NBA_TEAM_NAME_TO_ABBREV,
     RELOCATION_MAP as NBA_RELOCATION_MAP,
     VALID_ABBREVS as NBA_VALID_ABBREVS,
@@ -170,7 +170,7 @@ def calculate_season_accuracy(sport: str) -> dict:
     """Season accuracy from MongoDB results, with a clean zero fallback."""
     if os.getenv("MONGODB_URI"):
         try:
-            stats = import_module(f"{sport}_database").get_season_stats()
+            stats = import_module(f"sports.{sport}.database").get_season_stats()
             if stats and stats["total_predictions"] > 0:
                 return {"accuracy": stats["season_accuracy"], "total": stats["total_predictions"]}
         except Exception as e:
@@ -279,7 +279,7 @@ def get_predictions(request: Request, date: str, sport: str = "nhl"):
 
     if os.getenv("MONGODB_URI"):
         try:
-            import_module(f"{sport}_database").log_predictions(date, payload)
+            import_module(f"sports.{sport}.database").log_predictions(date, payload)
         except Exception:
             pass
 
@@ -297,7 +297,7 @@ def get_status(request: Request, sport: str = "nhl"):
     # read fresh (tiny single-doc lookup on the cached connection) so a weekly
     # refresh shows up without waiting for the next cold start
     try:
-        updated = import_module(f"{sport}_database").get_refresh_time()
+        updated = import_module(f"sports.{sport}.database").get_refresh_time()
     except Exception:
         updated = None
 
@@ -374,7 +374,7 @@ def _nhl_results(date: str, predictor) -> list:
 
     if os.getenv("MONGODB_URI") and results:
         try:
-            from nhl_database import log_results
+            from sports.nhl.database import log_results
             log_results(date, results)
         except Exception:
             pass
@@ -465,7 +465,7 @@ def _mlb_results(date: str, predictor) -> list:
 
     if os.getenv("MONGODB_URI") and results:
         try:
-            from mlb_database import log_results
+            from sports.mlb.database import log_results
             log_results(date, results)
         except Exception:
             pass
@@ -541,7 +541,7 @@ def _espn_results(date: str, predictor, sport: str, base: str,
 
     if os.getenv("MONGODB_URI") and results:
         try:
-            import_module(f"{sport}_database").log_results(date, results)
+            import_module(f"sports.{sport}.database").log_results(date, results)
         except Exception:
             pass
 
@@ -677,7 +677,7 @@ def get_edges(request: Request, date: str, sport: str = "nhl"):
 
     if os.getenv("MONGODB_URI") and edges:
         try:
-            import_module(f"{sport}_database").log_edges(date, edges)
+            import_module(f"sports.{sport}.database").log_edges(date, edges)
         except Exception:
             pass
 
