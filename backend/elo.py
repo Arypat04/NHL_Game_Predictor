@@ -91,9 +91,13 @@ class Elo:
             return 0.0
         return self.rest_scale * (min(rest, self.rest_cap) - 1)
 
-    def _p_home(self, rh: float, ra: float, home_rest=None, away_rest=None) -> float:
-        rh = rh + self._rest_adj(home_rest)
-        ra = ra + self._rest_adj(away_rest)
+    def _p_home(self, rh: float, ra: float, home_rest=None, away_rest=None,
+                home_adj: float = 0.0, away_adj: float = 0.0) -> float:
+        # home_adj/away_adj are predict-time effective-rating deltas in Elo points
+        # (e.g. a lineup adjustment: a strong starting goalie vs a backup). Same
+        # shape as the rest bump; defaults to 0 so ratings/updates are unaffected.
+        rh = rh + self._rest_adj(home_rest) + home_adj
+        ra = ra + self._rest_adj(away_rest) + away_adj
         return 1.0 / (1.0 + 10 ** ((ra - rh - self.hfa) / 400))
 
     def _run(self, games: pd.DataFrame, record: bool) -> list[float]:
@@ -147,11 +151,14 @@ class Elo:
         out["p"] = self._run(games, record=True)
         return out
 
-    def prob_home(self, home: str, away: str, home_rest=None, away_rest=None) -> float:
+    def prob_home(self, home: str, away: str, home_rest=None, away_rest=None,
+                  home_adj: float = 0.0, away_adj: float = 0.0) -> float:
         """P(home win) from current ratings (unknown team → base rating), with an
-        optional rest adjustment for each side (days since that team's last game)."""
+        optional rest adjustment for each side (days since that team's last game)
+        and an optional lineup adjustment in Elo points (home_adj/away_adj), e.g.
+        a starting-goalie delta. Both adjustments default to no effect."""
         return self._p_home(self.rating.get(home, self.base), self.rating.get(away, self.base),
-                            home_rest, away_rest)
+                            home_rest, away_rest, home_adj, away_adj)
 
     def top(self, n: int = 10) -> list[tuple[str, float]]:
         return sorted(self.rating.items(), key=lambda kv: kv[1], reverse=True)[:n]

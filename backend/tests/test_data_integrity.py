@@ -46,6 +46,32 @@ def test_duplicate_games_distort_elo():
     assert r_clean != pytest.approx(r_dup)
 
 
+# ---------------------------------------------------------------------------
+# Lineup adjustment hook — predict-time Elo-point delta (e.g. starting goalie)
+# ---------------------------------------------------------------------------
+
+def test_lineup_adj_defaults_to_no_effect():
+    """prob_home with no adjustment must equal prob_home with explicit zero
+    adjustments — the hook is purely additive and off by default, so team-only
+    predictions are unchanged."""
+    m = elo.Elo.for_sport("nhl")
+    m.rating = {"BOS": 1550.0, "TOR": 1480.0}
+    base = m.prob_home("BOS", "TOR")
+    assert m.prob_home("BOS", "TOR", home_adj=0.0, away_adj=0.0) == pytest.approx(base)
+
+
+def test_lineup_adj_shifts_probability_the_right_way():
+    """A positive home adjustment (e.g. an elite starter in net) raises P(home);
+    a positive away adjustment lowers it. Symmetric on both sides."""
+    m = elo.Elo.for_sport("nhl")
+    m.rating = {"BOS": 1500.0, "TOR": 1500.0}
+    even = m.prob_home("BOS", "TOR")                 # only HFA favors home
+    assert m.prob_home("BOS", "TOR", home_adj=60.0) > even
+    assert m.prob_home("BOS", "TOR", away_adj=60.0) < even
+    # a shared adjustment on both sides cancels out
+    assert m.prob_home("BOS", "TOR", home_adj=40.0, away_adj=40.0) == pytest.approx(even)
+
+
 def test_results_frame_one_row_per_game_drops_unplayed():
     """results_frame takes the home-side rows (one per game) and drops games
     with no result, so Elo never trains on an unplayed game."""

@@ -132,6 +132,13 @@ class NHLPredictor:
         prior = dates[dates < target]
         return (target - prior[-1]).days if len(prior) else None
 
+    def _lineup_adj(self, home: str, away: str, target: pd.Timestamp) -> tuple[float, float]:
+        """Lineup adjustment in Elo points for (home, away) on `target` — e.g. a
+        starting-goalie delta vs the team's baseline. Placeholder returning (0, 0)
+        (pure team Elo); the goalie-aware provider plugs in here once it clears the
+        walk-forward signal gate. Always falls back to (0, 0) on missing data."""
+        return (0.0, 0.0)
+
     # -- prediction ---------------------------------------------------------
 
     def predict_date(self, date_str: str) -> pd.DataFrame | None:
@@ -159,7 +166,9 @@ class NHLPredictor:
             away = g.get("Opp_abbrev") or TEAM_NAME_TO_ABBREV.get(g.get("Opp", ""))
             if not away:
                 continue
-            p = model.prob_home(home, away, self._rest(home, target), self._rest(away, target))
+            adj_home, adj_away = self._lineup_adj(home, away, target)
+            p = model.prob_home(home, away, self._rest(home, target), self._rest(away, target),
+                                adj_home, adj_away)
             rows.append({
                 "Time":             g.get("Time", ""),
                 "Away":             away,
