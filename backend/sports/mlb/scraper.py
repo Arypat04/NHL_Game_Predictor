@@ -344,6 +344,85 @@ def generate_results(current_df: pd.DataFrame) -> None:
         print("  ⚠ No results generated")
 
 
+# ---------------------------------------------------------------------------
+# Per-player batting box scores (for the injury/availability adjustment)
+# ---------------------------------------------------------------------------
+
+def _batters(gamePk: int, date: str, season: int, home_id: int, away_id: int) -> list[dict]:
+    """One row per batter (with a plate appearance) in a completed game."""
+    bx = api_get(f"/game/{gamePk}/boxscore")
+    if not bx or "teams" not in bx:
+        return []
+    rows = []
+    for side, tid in (("home", home_id), ("away", away_id)):
+        t = bx["teams"].get(side, {})
+        team = team_abbrev(tid)
+        for bid in t.get("batters", []):
+            p = t.get("players", {}).get(f"ID{bid}")
+            if not p:
+                continue
+            b = p.get("stats", {}).get("batting", {})
+            if not b.get("plateAppearances"):
+                continue
+            rows.append({
+                "Date": date, "Season": season, "Team": team,
+                "Player": p.get("person", {}).get("fullName"),
+                "PA": b.get("plateAppearances", 0), "AB": b.get("atBats", 0),
+                "H": b.get("hits", 0), "2B": b.get("doubles", 0), "3B": b.get("triples", 0),
+                "HR": b.get("homeRuns", 0), "BB": b.get("baseOnBalls", 0),
+                "HBP": b.get("hitByPitch", 0), "SO": b.get("strikeOuts", 0),
+                "SB": b.get("stolenBases", 0), "R": b.get("runs", 0), "RBI": b.get("rbi", 0),
+            })
+    return rows
+
+
+def scrape_player_box(year: int) -> pd.DataFrame:
+    """Every completed game's per-batter box score for a season (one DataFrame)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    sched = api_get("/schedule", {"sportId": 1, "season": year, "gameType": "R"})
+    events = []
+    for d in (sched or {}).get("dates", []):
+        for g in d.get("games", []):
+            if g.get("status", {}).get("abstractGameState") != "Final":
+                continue
+            events.append((g["gamePk"], g.get("officialDate"), year,
+                           g["teams"]["home"]["team"]["id"], g["teams"]["away"]["team"]["id"]))
+    print(f"  {year}: {len(events)} completed games → boxscores...")
+    rows = []
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        futs = [ex.submit(_batters, *e) for e in events]
+        for f in as_completed(futs):
+            rows += f.result()
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df["Date"] = pd.to_datetime(df["Date"])
+        df = df.sort_values(["Date", "Team", "Player"]).reset_index(drop=True)
+    return df
+
+
+def refresh_player_box(seasons: list[int] | None = None) -> pd.DataFrame:
+    """Scrape per-batter box scores for `seasons` (default: current), write the
+    per-season CSV, and upsert to MongoDB. Returns the combined frame."""
+    seasons = seasons or [CURRENT_SEASON]
+    frames = []
+    for year in seasons:
+        df = scrape_player_box(year)
+        if df.empty:
+            continue
+        out_csv = os.path.join(DATA_DIR, f"mlb_batter_box_{year}.csv")
+        df.to_csv(out_csv, index=False)
+        print(f"  ✓ {out_csv}: {len(df):,} rows, {df['Player'].nunique()} batters")
+        if os.getenv("MONGODB_URI"):
+            try:
+                from .database import upsert_player_box
+                print(f"  ✓ MongoDB mlb_player_box: {upsert_player_box(df):,} rows upserted")
+            except Exception as e:
+                print(f"  ⚠ MongoDB player-box write failed: {e}")
+        frames.append(df)
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
 

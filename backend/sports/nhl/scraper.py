@@ -605,6 +605,118 @@ def generate_results(current_df: pd.DataFrame) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Per-player box scores + starting goalies (for the injury/availability adjustment)
+# ---------------------------------------------------------------------------
+
+_DONE_STATES = ("OFF", "FINAL", "OVER")
+
+
+def _toi_min(toi) -> float:
+    try:
+        m, s = str(toi).split(":")
+        return int(m) + int(s) / 60.0
+    except (ValueError, AttributeError):
+        return 0.0
+
+
+def _box_players(gid: int, date: str, label: int, home_ab: str, away_ab: str) -> tuple[list, list]:
+    """(skater rows, starting-goalie rows) for one completed game's boxscore."""
+    bx = api_get(f"/gamecenter/{gid}/boxscore")
+    if not bx:
+        return [], []
+    pbgs = bx.get("playerByGameStats", {})
+    skaters, goalies = [], []
+    for side, team in (("homeTeam", home_ab), ("awayTeam", away_ab)):
+        grp = pbgs.get(side, {})
+        for pos in ("forwards", "defense"):
+            for p in grp.get(pos, []):
+                toi = _toi_min(p.get("toi"))
+                if toi <= 0:
+                    continue
+                skaters.append({
+                    "Date": date, "Season": label, "Team": norm(team),
+                    "Player": p.get("name", {}).get("default"), "Pos": pos[:1].upper(),
+                    "G": p.get("goals", 0), "A": p.get("assists", 0), "P": p.get("points", 0),
+                    "PM": p.get("plusMinus", 0), "SOG": p.get("sog", 0),
+                    "BLK": p.get("blockedShots", 0), "HIT": p.get("hits", 0),
+                    "PIM": p.get("pim", 0), "TOI": toi,
+                })
+        for gl in grp.get("goalies", []):
+            if not gl.get("starter"):
+                continue
+            goalies.append({
+                "Date": date, "Season": label, "Team": norm(team),
+                "Goalie": gl.get("name", {}).get("default"),
+                "SA": gl.get("shotsAgainst"), "SV": gl.get("saves"),
+                "GA": gl.get("goalsAgainst"), "SVPCT": gl.get("savePctg"),
+                "TOI": _toi_min(gl.get("toi")),
+            })
+    return skaters, goalies
+
+
+def scrape_player_box(label: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(skater box, starting-goalie starts) for every completed game of a season."""
+    gm = enumerate_games(label)
+    events = [(gid, g.get("gameDate"), label,
+               g.get("homeTeam", {}).get("abbrev"), g.get("awayTeam", {}).get("abbrev"))
+              for gid, g in gm.items() if g.get("gameState") in _DONE_STATES]
+    print(f"  {label}: {len(events)} completed games → boxscores...")
+    skaters, goalies = [], []
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+        futs = [ex.submit(_box_players, *e) for e in events]
+        for f in as_completed(futs):
+            s, g = f.result()
+            skaters += s
+            goalies += g
+    sdf, gdf = pd.DataFrame(skaters), pd.DataFrame(goalies)
+    for d in (sdf, gdf):
+        if not d.empty:
+            d["Date"] = pd.to_datetime(d["Date"])
+    return sdf, gdf
+
+
+def refresh_player_box(seasons: list[int] | None = None) -> None:
+    """Scrape skater box + starting goalies for `seasons` (default: current), write
+    the per-season CSVs, and upsert to MongoDB. Goalie starts accumulate in one
+    CSV across seasons (matching the existing nhl_goalie_starts.csv)."""
+    seasons = seasons or [CURRENT_SEASON]
+    goalie_csv = os.path.join(DATA_DIR, "nhl_goalie_starts.csv")
+    all_goalies = []
+    try:
+        existing = pd.read_csv(goalie_csv)
+    except Exception:
+        existing = pd.DataFrame()
+    for label in seasons:
+        sdf, gdf = scrape_player_box(label)
+        if not sdf.empty:
+            scsv = os.path.join(DATA_DIR, f"nhl_skater_box_{label}.csv")
+            sdf.to_csv(scsv, index=False)
+            print(f"  ✓ {scsv}: {len(sdf):,} rows, {sdf['Player'].nunique()} skaters")
+            if os.getenv("MONGODB_URI"):
+                try:
+                    from .database import upsert_player_box
+                    print(f"  ✓ MongoDB nhl_player_box: {upsert_player_box(sdf):,} rows upserted")
+                except Exception as e:
+                    print(f"  ⚠ MongoDB skater-box write failed: {e}")
+        if not gdf.empty:
+            all_goalies.append(gdf)
+            if os.getenv("MONGODB_URI"):
+                try:
+                    from .database import upsert_goalie_starts
+                    print(f"  ✓ MongoDB nhl_goalie_starts: {upsert_goalie_starts(gdf):,} rows upserted")
+                except Exception as e:
+                    print(f"  ⚠ MongoDB goalie-starts write failed: {e}")
+    if all_goalies:
+        fresh = pd.concat(all_goalies, ignore_index=True)
+        if not existing.empty:
+            existing["Date"] = pd.to_datetime(existing["Date"], errors="coerce")
+            keep = existing[~existing["Season"].isin(seasons)]
+            fresh = pd.concat([keep, fresh], ignore_index=True)
+        fresh.sort_values(["Date", "Team"]).to_csv(goalie_csv, index=False)
+        print(f"  ✓ {goalie_csv}: {len(fresh):,} goalie-start rows")
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 

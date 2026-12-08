@@ -27,6 +27,10 @@ COLLECTIONS = {
 # re-collecting from ESPN; the scraper / weekly refresh writes them.
 QB_STARTS_COLLECTION = "nfl_qb_starts"
 
+# Per-player per-game offensive box scores (RB/WR/TE/QB) for the general
+# injury/availability adjustment (QB itself routes through the validated QB model).
+PLAYER_BOX_COLLECTION = "nfl_player_box"
+
 # Stat columns stored as numbers, not strings.
 NUMERIC_COLS = {"pf", "pa", "season", "gp"}
 
@@ -109,6 +113,44 @@ def get_qb_starts() -> pd.DataFrame:
     if conn is None:
         return pd.DataFrame()
     rows = pd.DataFrame(list(conn[QB_STARTS_COLLECTION].find({}, {"_id": 0})))
+    if not rows.empty and "Date" in rows.columns:
+        rows["Date"] = pd.to_datetime(rows["Date"])
+    return rows
+
+
+def upsert_player_box(df: pd.DataFrame) -> int:
+    """Upsert per-player per-game box rows, keyed by (Date, Team, Player)."""
+    conn = db.get_db()
+    if conn is None or df.empty:
+        return 0
+    ops = []
+    for _, row in df.iterrows():
+        doc = {k: (None if pd.isna(v) else v) for k, v in row.items()}
+        if doc.get("Date") is not None:
+            doc["Date"] = pd.to_datetime(doc["Date"])
+        ops.append(UpdateOne({"Date": doc.get("Date"), "Team": doc.get("Team"),
+                              "Player": doc.get("Player")}, {"$set": doc}, upsert=True))
+    return db._bulk_write_chunks(PLAYER_BOX_COLLECTION, ops)
+
+
+def player_box_counts() -> dict[int, int]:
+    conn = db.get_db()
+    if conn is None:
+        return {}
+    out = {}
+    for season in conn[PLAYER_BOX_COLLECTION].distinct("Season"):
+        try:
+            out[int(season)] = conn[PLAYER_BOX_COLLECTION].count_documents({"Season": season})
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def get_player_box() -> pd.DataFrame:
+    conn = db.get_db()
+    if conn is None:
+        return pd.DataFrame()
+    rows = pd.DataFrame(list(conn[PLAYER_BOX_COLLECTION].find({}, {"_id": 0})))
     if not rows.empty and "Date" in rows.columns:
         rows["Date"] = pd.to_datetime(rows["Date"])
     return rows

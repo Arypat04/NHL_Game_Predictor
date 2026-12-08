@@ -5,8 +5,11 @@ Thin configuration over BaseDatabase. NBA's Elo baseline only needs scores, so
 the schema is minimal: points-for / points-against and the game context. Mirrors
 the other sports so main.py and the weekly refresh treat them identically.
 
-Collections: games, schedule, results, predictions, edges.
+Collections: games, schedule, results, predictions, edges, player_box.
 """
+
+import pandas as pd
+from pymongo import UpdateOne
 
 from base_database import BaseDatabase
 
@@ -17,6 +20,10 @@ COLLECTIONS = {
     "predictions": "predictions",
     "edges":       "edges",
 }
+
+# Raw per-player per-game box scores for the injury/availability adjustment
+# (the web app reads these to build player Elo values; the scraper/refresh writes).
+PLAYER_BOX_COLLECTION = "nba_player_box"
 
 NUMERIC_COLS = {"pts", "pts_opp", "season", "gp"}
 
@@ -57,6 +64,46 @@ def get_game_keys() -> set[tuple[str, str]]:
         except Exception:
             continue
     return keys
+
+
+def upsert_player_box(df: pd.DataFrame) -> int:
+    """Upsert per-player per-game box rows, keyed by (Date, Team, Player)."""
+    conn = db.get_db()
+    if conn is None or df.empty:
+        return 0
+    ops = []
+    for _, row in df.iterrows():
+        doc = {k: (None if pd.isna(v) else v) for k, v in row.items()}
+        if doc.get("Date") is not None:
+            doc["Date"] = pd.to_datetime(doc["Date"])
+        ops.append(UpdateOne({"Date": doc.get("Date"), "Team": doc.get("Team"),
+                              "Player": doc.get("Player")}, {"$set": doc}, upsert=True))
+    return db._bulk_write_chunks(PLAYER_BOX_COLLECTION, ops)
+
+
+def player_box_counts() -> dict[int, int]:
+    """{season: rows stored} for nba_player_box — lets the refresh skip completed seasons."""
+    conn = db.get_db()
+    if conn is None:
+        return {}
+    out = {}
+    for season in conn[PLAYER_BOX_COLLECTION].distinct("Season"):
+        try:
+            out[int(season)] = conn[PLAYER_BOX_COLLECTION].count_documents({"Season": season})
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def get_player_box() -> pd.DataFrame:
+    """All per-player box rows from MongoDB."""
+    conn = db.get_db()
+    if conn is None:
+        return pd.DataFrame()
+    rows = pd.DataFrame(list(conn[PLAYER_BOX_COLLECTION].find({}, {"_id": 0})))
+    if not rows.empty and "Date" in rows.columns:
+        rows["Date"] = pd.to_datetime(rows["Date"])
+    return rows
 
 
 get_db            = db.get_db

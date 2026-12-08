@@ -91,3 +91,56 @@ def test_clean_doc_normalizes_and_coerces():
     assert doc["ozspct"] == 48.2
     assert doc["gf"] == 3.0 and isinstance(doc["gf"], float)
     assert doc["team"] == "BOS"
+
+
+# -- player-value model + live lineup provider (pure, injected state) ---------
+
+import pandas as pd  # noqa: E402
+from sports.nhl import player_value  # noqa: E402
+from sports.nhl.lineup import NHLLineup, _match_key  # noqa: E402
+
+
+def test_player_values_safe_on_empty():
+    assert player_value.player_values(pd.DataFrame(), pd.DataFrame(), pd.DataFrame()).empty
+    assert player_value.value_map(pd.DataFrame(), pd.DataFrame(), pd.DataFrame()) == {}
+
+
+def test_match_key_bridges_abbreviated_and_full_names():
+    # boxscore "M. Houser" and injury-feed "Michael Houser" must collapse together
+    assert _match_key("M. Houser") == _match_key("Michael Houser") == "m.houser"
+    assert _match_key("Auston Matthews") == "a.matthews"
+
+
+def _provider():
+    # value map is keyed by first-initial + surname (box names are abbreviated)
+    lu = NHLLineup(skater_box=pd.DataFrame(), goalie_starts=pd.DataFrame())
+    lu._values = {"TOR": {"a.matthews": 55.0, "s.goalie": 90.0, "n.scrub": 4.0}}
+    lu._injuries = {}
+    lu._ready = True
+    return lu
+
+
+def test_skater_or_goalie_out_lowers_rating():
+    lu = _provider()
+    lu._injuries = {"TOR": [{"name": "Starter Goalie", "status": "Out"}]}
+    assert lu._team_adj("TOR") == pytest.approx(-90.0)        # injured #1 goalie is huge
+    assert lu.adj("TOR", "MTL") == (lu._team_adj("TOR"), 0.0)
+    assert lu.note("TOR") == "Goalie out"
+
+
+def test_day_to_day_is_partial():
+    out, dtd = _provider(), _provider()
+    out._injuries = {"TOR": [{"name": "Auston Matthews", "status": "Out"}]}
+    dtd._injuries = {"TOR": [{"name": "Auston Matthews", "status": "Day-To-Day"}]}
+    assert dtd._team_adj("TOR") < 0
+    assert abs(dtd._team_adj("TOR")) < abs(out._team_adj("TOR"))
+
+
+def test_healthy_or_unknown_no_adjustment():
+    lu = _provider()
+    lu._injuries = {"TOR": [{"name": "Auston Matthews", "status": "Active"}]}
+    assert lu._team_adj("TOR") == 0.0
+    lu._injuries = {}
+    assert lu._team_adj("TOR") == 0.0
+    assert lu._team_adj("ZZZ") == 0.0
+    assert lu.note("TOR") is None

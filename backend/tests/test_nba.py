@@ -1,8 +1,11 @@
 """NBA predictor, team-constant and database tests."""
 
+import pandas as pd
 import pytest
 
 from sports.nba import database as nba_database
+from sports.nba import player_value
+from sports.nba.lineup import NBALineup, _surname
 from conftest import PUBLIC_PREDICTION_COLS, first_date_with_games
 from sports.nba.predictor import NBAPredictor, SCHEDULE_CSV
 from sports.nba.teams import RELOCATION_MAP, TEAM_NAME_TO_ABBREV, VALID_ABBREVS
@@ -92,3 +95,74 @@ def test_clean_doc_normalizes_and_coerces():
     assert doc["pts_opp"] == 104.0
     assert doc["team"] == "BOS"
     assert doc["rslt"] == "W"
+
+
+# -- player-value model (pure) ------------------------------------------------
+
+def test_game_score_formula():
+    row = pd.DataFrame([{
+        "PTS": 20, "FGM": 8, "FGA": 15, "FTM": 4, "FTA": 5, "OREB": 2, "DREB": 6,
+        "STL": 1, "AST": 5, "BLK": 1, "PF": 3, "TO": 2,
+    }])
+    assert float(player_value.game_score(row).iloc[0]) == pytest.approx(17.5)
+
+
+def test_player_values_safe_on_empty():
+    assert player_value.player_values(pd.DataFrame(), pd.DataFrame()).empty
+    assert player_value.value_map(pd.DataFrame(), pd.DataFrame()) == {}
+
+
+# -- live lineup provider (pure, injected state — no network) -----------------
+
+def _provider():
+    lu = NBALineup(box=pd.DataFrame())           # empty → no CSV/Mongo load
+    lu._values = {"DEN": {"nikola jokić": 190.0, "jamal murray": 60.0, "bench guy": 5.0}}
+    lu._injuries = {}
+    lu._ready = True
+    return lu
+
+
+def test_star_out_lowers_rating():
+    lu = _provider()
+    lu._injuries = {"DEN": [{"name": "Nikola Jokić", "status": "Out"}]}
+    assert lu._team_adj("DEN") == pytest.approx(-190.0)
+    assert lu.adj("DEN", "LAL") == (lu._team_adj("DEN"), 0.0)
+    assert lu.note("DEN") == "Jokić out"
+
+
+def test_day_to_day_is_partial():
+    out, dtd = _provider(), _provider()
+    out._injuries = {"DEN": [{"name": "Jamal Murray", "status": "Out"}]}
+    dtd._injuries = {"DEN": [{"name": "Jamal Murray", "status": "Day-To-Day"}]}
+    assert dtd._team_adj("DEN") < 0
+    assert abs(dtd._team_adj("DEN")) < abs(out._team_adj("DEN"))
+    assert dtd.note("DEN") == "Murray GTD"
+
+
+def test_multiple_outs_sum():
+    lu = _provider()
+    lu._injuries = {"DEN": [{"name": "Nikola Jokić", "status": "Out"},
+                            {"name": "Jamal Murray", "status": "Out"}]}
+    assert lu._team_adj("DEN") == pytest.approx(-250.0)
+
+
+def test_healthy_or_unknown_no_adjustment():
+    lu = _provider()
+    lu._injuries = {"DEN": [{"name": "Nikola Jokić", "status": "Active"}]}
+    assert lu._team_adj("DEN") == 0.0
+    lu._injuries = {}                                   # not on the report → plays
+    assert lu._team_adj("DEN") == 0.0
+    assert lu._team_adj("ZZZ") == 0.0                   # unknown team
+    assert lu.note("DEN") is None
+
+
+def test_bench_player_out_absent_from_note():
+    lu = _provider()
+    lu._injuries = {"DEN": [{"name": "Bench Guy", "status": "Out"}]}
+    assert lu._team_adj("DEN") == pytest.approx(-5.0)   # small deduction still applies
+    assert lu.note("DEN") is None                       # but below MIN_NOTE_ELO → unnamed
+
+
+def test_surname_strips_suffix():
+    assert _surname("Jaren Jackson Jr.") == "jackson"
+    assert _surname("Nikola Jokić") == "jokić"

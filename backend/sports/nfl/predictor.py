@@ -105,7 +105,7 @@ class NFLPredictor:
         historical result backfill never touches the live feed."""
         if self._lineup is None:
             from .lineup import NFLLineup
-            self._lineup = NFLLineup()
+            self._lineup = NFLLineup(results=self._results)
         return self._lineup
 
     def _lineup_adj(self, home: str, away: str, target: pd.Timestamp) -> tuple[float, float]:

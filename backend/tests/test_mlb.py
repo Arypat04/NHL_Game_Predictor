@@ -86,3 +86,47 @@ def test_clean_doc_handles_slash_keys_and_coercion():
     assert doc["hr"] == 1.0 and isinstance(doc["hr"], float)
     assert doc["obp"] == 0.340
     assert doc["team"] == "NYY"
+
+
+# -- player-value model + live lineup provider (pure, injected state) ---------
+
+import pandas as pd  # noqa: E402
+from sports.mlb import player_value  # noqa: E402
+from sports.mlb.lineup import MLBLineup  # noqa: E402
+
+
+def test_player_values_safe_on_empty():
+    assert player_value.player_values(pd.DataFrame(), pd.DataFrame()).empty
+    assert player_value.value_map(pd.DataFrame(), pd.DataFrame()) == {}
+
+
+def _provider():
+    lu = MLBLineup(box=pd.DataFrame())
+    lu._values = {"LAD": {"shohei ohtani": 35.0, "mookie betts": 30.0, "utility guy": 3.0}}
+    lu._injuries = {}
+    lu._ready = True
+    return lu
+
+
+def test_hitter_out_lowers_rating():
+    lu = _provider()
+    lu._injuries = {"LAD": [{"name": "Shohei Ohtani", "status": "Out"}]}
+    assert lu._team_adj("LAD") == pytest.approx(-35.0)
+    assert lu.adj("LAD", "SF") == (lu._team_adj("LAD"), 0.0)
+    assert lu.note("LAD") == "Ohtani out"
+
+
+def test_multiple_outs_sum():
+    lu = _provider()
+    lu._injuries = {"LAD": [{"name": "Shohei Ohtani", "status": "Out"},
+                            {"name": "Mookie Betts", "status": "Out"}]}
+    assert lu._team_adj("LAD") == pytest.approx(-65.0)
+
+
+def test_pitcher_or_unknown_name_ignored():
+    lu = _provider()
+    # a pitcher isn't in the hitter value map → no deduction
+    lu._injuries = {"LAD": [{"name": "Some Pitcher", "status": "Out"}]}
+    assert lu._team_adj("LAD") == 0.0
+    assert lu._team_adj("ZZZ") == 0.0
+    assert lu.note("LAD") is None

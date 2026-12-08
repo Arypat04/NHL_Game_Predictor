@@ -97,7 +97,40 @@ class MLBPredictor:
     def __init__(self):
         self._results: pd.DataFrame  = pd.DataFrame()
         self._schedule: pd.DataFrame = pd.DataFrame()
+        self._lineup = None            # live injury/availability provider, built on demand
         self._load()
+
+    def _lineup_provider(self):
+        """Lazily build the live injury provider (hitter Elo values + one ESPN
+        fetch). Built only when a future slate needs it, so the historical result
+        backfill never touches the live feed."""
+        if self._lineup is None:
+            from .lineup import MLBLineup
+            self._lineup = MLBLineup(results=self._results)
+        return self._lineup
+
+    def _lineup_adj(self, home: str, away: str, target: pd.Timestamp) -> tuple[float, float]:
+        """Injury/availability adjustment in Elo points for (home, away) on
+        `target`. Applies ONLY to today/future games (the injury feed is
+        current-only). Falls back to (0, 0) on any missing data (team-only Elo)."""
+        if target.normalize() < pd.Timestamp.now().normalize():
+            return (0.0, 0.0)
+        try:
+            return self._lineup_provider().adj(home, away)
+        except Exception:
+            return (0.0, 0.0)
+
+    def _lineup_note(self, home: str, away: str, target: pd.Timestamp) -> str | None:
+        """UI note about injuries in this game, e.g. 'LAD: Betts out', or None.
+        Future games only (same reason as _lineup_adj)."""
+        if target.normalize() < pd.Timestamp.now().normalize():
+            return None
+        try:
+            prov = self._lineup_provider()
+            parts = [f"{t}: {n}" for t, n in ((home, prov.note(home)), (away, prov.note(away))) if n]
+            return "  ".join(parts) if parts else None
+        except Exception:
+            return None
 
     def _load(self) -> None:
         team = _load_team_data()
@@ -137,7 +170,8 @@ class MLBPredictor:
             home, away = g["Team"], g["Opp"]
             if not home or not away:
                 continue
-            p = model.prob_home(home, away)
+            adj_home, adj_away = self._lineup_adj(home, away, target)
+            p = model.prob_home(home, away, home_adj=adj_home, away_adj=adj_away)
             rows.append({
                 "Time":             g.get("Time", ""),
                 "Away":             away,
@@ -146,7 +180,7 @@ class MLBPredictor:
                 "Home_Win_Prob":    p,
                 "Away_Win_Prob":    1 - p,
                 "Confidence":       max(p, 1 - p),
-                "Lineup_Note":      None,     # reserved for a pitcher-aware note
+                "Lineup_Note":      self._lineup_note(home, away, target),
             })
 
         if not rows:

@@ -327,6 +327,109 @@ def refresh_qb_starts(seasons: list[int] | None = None) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
+# Per-player offensive box scores (for the general injury/availability adjustment)
+# ---------------------------------------------------------------------------
+
+def _box_num(v) -> float:
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _box_c_att(v) -> tuple[float, float]:
+    try:
+        a, b = str(v).split("/")
+        return _box_num(a), _box_num(b)
+    except (ValueError, AttributeError):
+        return 0.0, 0.0
+
+
+def box_players(event_id: str, date_et: str, season: int,
+                summary: dict | None = None) -> list[dict]:
+    """One row per offensive player (passing/rushing/receiving) for a game."""
+    from collections import defaultdict
+
+    s = summary if summary is not None else _summary_get(event_id)
+    acc: dict[str, dict] = defaultdict(lambda: defaultdict(float))
+    meta: dict[str, tuple] = {}
+    for tp in (s or {}).get("boxscore", {}).get("players", []):
+        team = norm(tp.get("team", {}).get("abbreviation", ""))
+        if team not in VALID_ABBREVS:
+            continue
+        for st in tp.get("statistics", []):
+            cat, labels = st.get("name"), st.get("labels", [])
+            for a in st.get("athletes", []):
+                nm = a.get("athlete", {}).get("displayName")
+                if not nm:
+                    continue
+                v = dict(zip(labels, a.get("stats", [])))
+                meta[nm] = (team, date_et, season)
+                if cat == "passing":
+                    acc[nm]["pass_yds"] += _box_num(v.get("YDS"))
+                    acc[nm]["pass_td"] += _box_num(v.get("TD"))
+                    acc[nm]["pass_int"] += _box_num(v.get("INT"))
+                    acc[nm]["pass_att"] += _box_c_att(v.get("C/ATT"))[1]
+                elif cat == "rushing":
+                    acc[nm]["rush_yds"] += _box_num(v.get("YDS"))
+                    acc[nm]["rush_td"] += _box_num(v.get("TD"))
+                    acc[nm]["rush_car"] += _box_num(v.get("CAR"))
+                elif cat == "receiving":
+                    acc[nm]["rec_yds"] += _box_num(v.get("YDS"))
+                    acc[nm]["rec_td"] += _box_num(v.get("TD"))
+                    acc[nm]["rec"] += _box_num(v.get("REC"))
+    return [{"Date": meta[nm][1], "Season": meta[nm][2], "Team": meta[nm][0],
+             "Player": nm, **stats} for nm, stats in acc.items()]
+
+
+def scrape_player_box(seasons: list[int], max_workers: int = QB_WORKERS) -> pd.DataFrame:
+    """Per-player offensive box scores across `seasons` (one DataFrame)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    events = []
+    for label in seasons:
+        se = [(g["event_id"], g["date"], label)
+              for g in enumerate_games(label) if g["completed"] and g["event_id"]]
+        print(f"  {label}: {len(se)} completed games")
+        events += se
+    rows: list[dict] = []
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        futs = [ex.submit(box_players, eid, date, season) for eid, date, season in events]
+        for done, fut in enumerate(as_completed(futs), 1):
+            rows += fut.result()
+            if done % 200 == 0:
+                print(f"    {done}/{len(events)} games")
+    df = pd.DataFrame(rows).fillna(0)
+    if not df.empty:
+        df["Date"] = pd.to_datetime(df["Date"])
+        df = df.sort_values(["Date", "Team", "Player"]).reset_index(drop=True)
+    return df
+
+
+def refresh_player_box(seasons: list[int] | None = None) -> pd.DataFrame:
+    """Scrape per-player box scores for `seasons` (default: current), write the
+    per-season CSV, and upsert to MongoDB. Returns the combined frame."""
+    seasons = seasons or [CURRENT_SEASON]
+    print(f"=== Capturing NFL player box {seasons[0]}–{seasons[-1]} (ESPN) ===")
+    frames = []
+    for label in seasons:
+        df = scrape_player_box([label])
+        if df.empty:
+            continue
+        out_csv = os.path.join(DATA_DIR, f"nfl_player_box_{label}.csv")
+        df.to_csv(out_csv, index=False)
+        print(f"✓ Saved {out_csv} ({len(df):,} rows, {df['Player'].nunique()} players)")
+        if os.getenv("MONGODB_URI"):
+            try:
+                from .database import upsert_player_box
+                print(f"  ✓ MongoDB nfl_player_box: {upsert_player_box(df):,} rows upserted")
+            except Exception as e:
+                print(f"  ⚠ MongoDB player-box write failed: {e}")
+        frames.append(df)
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+# ---------------------------------------------------------------------------
 # Result generation (predictions vs actual outcomes → MongoDB)
 # ---------------------------------------------------------------------------
 

@@ -289,6 +289,139 @@ def generate_results(current_df: pd.DataFrame) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Per-player box scores (for the injury/availability adjustment)
+# ---------------------------------------------------------------------------
+
+SUMMARY = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary"
+
+
+def _made_att(s) -> tuple[int, int]:
+    try:
+        m, a = str(s).split("-")
+        return int(m), int(a)
+    except (ValueError, AttributeError):
+        return 0, 0
+
+
+def _imin(v) -> int:
+    try:
+        return int(float(str(v).replace("+", "")))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _player_event_ids(label: int) -> list[tuple[str, str, str, str]]:
+    """[(event_id, date_et, home_ab, away_ab)] for completed reg/playoff games of
+    a season — like enumerate_games but keeping the event id for the summary
+    (box-score) endpoint."""
+    out, seen = [], set()
+    for d in _calendar(label):
+        js = api_get({"dates": d})
+        for ev in (js or {}).get("events", []):
+            if ev.get("season", {}).get("type") not in (REG, POST):
+                continue
+            comp = ev["competitions"][0]
+            if not comp["status"]["type"].get("completed"):
+                continue
+            teams = {c["homeAway"]: c for c in comp["competitors"]}
+            try:
+                h = norm(teams["home"]["team"]["abbreviation"])
+                a = norm(teams["away"]["team"]["abbreviation"])
+            except KeyError:
+                continue
+            if h not in VALID_ABBREVS or a not in VALID_ABBREVS or ev["id"] in seen:
+                continue
+            seen.add(ev["id"])
+            date_et, _ = et_date_time(ev.get("date", ""))
+            out.append((ev["id"], date_et, h, a))
+    return out
+
+
+def _players_from_summary(eid: str, date_et: str, label: int) -> list[dict]:
+    """One row per player who logged minutes in a game's box score."""
+    for attempt in range(HTTP_RETRIES):
+        try:
+            r = requests.get(SUMMARY, params={"event": eid}, headers=HEADERS, timeout=20)
+            if r.status_code == 200:
+                s = r.json()
+                break
+        except requests.RequestException:
+            pass
+        time.sleep(1.0 * (attempt + 1))
+    else:
+        return []
+    rows = []
+    for tp in (s or {}).get("boxscore", {}).get("players", []):
+        team = norm(tp.get("team", {}).get("abbreviation", ""))
+        for st in tp.get("statistics", []):
+            labels = st.get("labels", [])
+            for ath in st.get("athletes", []):
+                if ath.get("didNotPlay") or not ath.get("stats"):
+                    continue
+                v = dict(zip(labels, ath.get("stats", [])))
+                if _imin(v.get("MIN")) <= 0:
+                    continue
+                fgm, fga = _made_att(v.get("FG"))
+                ftm, fta = _made_att(v.get("FT"))
+                tpm, tpa = _made_att(v.get("3PT"))
+                rows.append({
+                    "Date": date_et, "Season": label, "Team": team,
+                    "Player": ath.get("athlete", {}).get("displayName"),
+                    "Starter": bool(ath.get("starter")),
+                    "MIN": _imin(v.get("MIN")), "PTS": _imin(v.get("PTS")),
+                    "FGM": fgm, "FGA": fga, "FTM": ftm, "FTA": fta,
+                    "TPM": tpm, "TPA": tpa,
+                    "OREB": _imin(v.get("OREB")), "DREB": _imin(v.get("DREB")),
+                    "REB": _imin(v.get("REB")), "AST": _imin(v.get("AST")),
+                    "STL": _imin(v.get("STL")), "BLK": _imin(v.get("BLK")),
+                    "TO": _imin(v.get("TO")), "PF": _imin(v.get("PF")),
+                    "PM": _imin(v.get("+/-", "0")),
+                })
+    return rows
+
+
+def scrape_player_box(label: int) -> pd.DataFrame:
+    """Every completed game's per-player box score for a season (one DataFrame)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    events = _player_event_ids(label)
+    print(f"  {label}: {len(events)} completed games → box scores...")
+    rows: list[dict] = []
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        futs = [ex.submit(_players_from_summary, eid, date_et, label)
+                for eid, date_et, _, _ in events]
+        for f in as_completed(futs):
+            rows += f.result()
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df["Date"] = pd.to_datetime(df["Date"])
+        df = df.sort_values(["Date", "Team", "Player"]).reset_index(drop=True)
+    return df
+
+
+def refresh_player_box(seasons: list[int] | None = None) -> pd.DataFrame:
+    """Scrape per-player box scores for `seasons` (default: current), write the
+    per-season CSV, and upsert to MongoDB. Returns the combined frame."""
+    seasons = seasons or [CURRENT_SEASON]
+    frames = []
+    for label in seasons:
+        df = scrape_player_box(label)
+        if df.empty:
+            continue
+        out_csv = os.path.join(DATA_DIR, f"nba_player_box_{label}.csv")
+        df.to_csv(out_csv, index=False)
+        print(f"  ✓ {out_csv}: {len(df):,} rows, {df['Player'].nunique()} players")
+        if os.getenv("MONGODB_URI"):
+            try:
+                from .database import upsert_player_box
+                print(f"  ✓ MongoDB nba_player_box: {upsert_player_box(df):,} rows upserted")
+            except Exception as e:
+                print(f"  ⚠ MongoDB player-box write failed: {e}")
+        frames.append(df)
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 

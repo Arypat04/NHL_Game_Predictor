@@ -50,6 +50,12 @@ def refresh_nhl() -> None:
     else:
         print(f"  games:    {upsert_games(fresh):,} upserted")
 
+    # current-season skater box + starting goalies (injury/availability adjustment)
+    try:
+        S.refresh_player_box([label])
+    except Exception as e:
+        print(f"  ⚠ player-box refresh failed: {e}")
+
     S.generate_results(sched)
     from sports.nhl.database import set_refresh_time
     set_refresh_time()
@@ -63,6 +69,13 @@ def refresh_mlb() -> None:
     cur = S.scrape_current_season()
     if not cur.empty:
         print(f"  schedule: {upsert_schedule(cur):,} upserted")
+
+        # current-season batting box scores (injury/availability adjustment)
+        try:
+            S.refresh_player_box([S.CURRENT_SEASON])
+        except Exception as e:
+            print(f"  ⚠ player-box refresh failed: {e}")
+
         S.generate_results(cur)
         from sports.mlb.database import set_refresh_time
         set_refresh_time()
@@ -89,6 +102,12 @@ def refresh_nfl() -> None:
     except Exception as e:
         print(f"  ⚠ QB starts refresh failed: {e}")
 
+    # current-season player box for the general (non-QB) injury adjustment
+    try:
+        S.refresh_player_box([S.CURRENT_SEASON])
+    except Exception as e:
+        print(f"  ⚠ player-box refresh failed: {e}")
+
     S.generate_results(cur)
     from sports.nfl.database import set_refresh_time
     set_refresh_time()
@@ -107,6 +126,14 @@ def refresh_nba() -> None:
     done = cur[cur["Rslt"].notna()]
     if not done.empty:
         print(f"  games:    {upsert_games(done):,} upserted")
+
+    # per-player box scores for the current season (injury/availability
+    # adjustment) — one summary call per completed game; past seasons immutable.
+    try:
+        S.refresh_player_box([S.CURRENT_SEASON])
+    except Exception as e:
+        print(f"  ⚠ player-box refresh failed: {e}")
+
     S.generate_results(cur)
     from sports.nba.database import set_refresh_time
     set_refresh_time()

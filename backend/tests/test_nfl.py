@@ -134,13 +134,14 @@ def _provider():
     lu = NFLLineup(qb_starts=pd.DataFrame())     # empty → no CSV/Mongo load
     lu._profiles = {"AAA": {"primary": "Star QB", "primary_quality": 110.0,
                             "last_starter": "Star QB", "last_quality": 110.0}}
+    lu._values = {"AAA": {"justin jefferson": 40.0, "bench back": 3.0}}
     lu._ready = True
     return lu
 
 
 def test_lineup_starter_out_lowers_rating():
     lu = _provider()
-    lu._injuries = {"AAA": [{"name": "Star QB", "status": "Out"}]}
+    lu._injuries = {"AAA": [{"name": "Star QB", "position": "QB", "status": "Out"}]}
     assert lu._team_adj("AAA") < 0
     assert lu.adj("AAA", "BBB") == (lu._team_adj("AAA"), 0.0)
     assert lu.note("AAA") == "QB Out"
@@ -148,8 +149,8 @@ def test_lineup_starter_out_lowers_rating():
 
 def test_lineup_questionable_is_partial():
     out, ques = _provider(), _provider()
-    out._injuries = {"AAA": [{"name": "Star QB", "status": "Out"}]}
-    ques._injuries = {"AAA": [{"name": "Star QB", "status": "Questionable"}]}
+    out._injuries = {"AAA": [{"name": "Star QB", "position": "QB", "status": "Out"}]}
+    ques._injuries = {"AAA": [{"name": "Star QB", "position": "QB", "status": "Questionable"}]}
     # a questionable starter is a smaller deduction than a ruled-out one
     assert ques._team_adj("AAA") < 0
     assert abs(ques._team_adj("AAA")) < abs(out._team_adj("AAA"))
@@ -157,12 +158,29 @@ def test_lineup_questionable_is_partial():
 
 def test_lineup_healthy_or_absent_starter_no_adjustment():
     lu = _provider()
-    lu._injuries = {"AAA": [{"name": "Star QB", "status": "Active"}]}
+    lu._injuries = {"AAA": [{"name": "Star QB", "position": "QB", "status": "Active"}]}
     assert lu._team_adj("AAA") == 0.0
     lu._injuries = {}                                   # not on the report → plays
     assert lu._team_adj("AAA") == 0.0
     assert lu._team_adj("ZZZ") == 0.0                   # unknown team
     assert lu.note("AAA") is None
+
+
+def test_lineup_skill_player_out_deducts_and_qb_not_double_counted():
+    lu = _provider()
+    # a QB listed Out routes through the validated QB model; a WR Out deducts his
+    # box-score value; a bench RB is below the note threshold.
+    lu._injuries = {"AAA": [
+        {"name": "Star QB", "position": "QB", "status": "Out"},
+        {"name": "Justin Jefferson", "position": "WR", "status": "Out"},
+        {"name": "Bench Back", "position": "RB", "status": "Out"},
+    ]}
+    qb_only = lu._qb_adj("AAA")
+    assert qb_only < 0
+    assert lu._skill_adj("AAA") == pytest.approx(-43.0)       # WR 40 + RB 3
+    assert lu._team_adj("AAA") == pytest.approx(qb_only - 43.0)
+    note = lu.note("AAA")
+    assert "QB Out" in note and "Jefferson out" in note and "Back" not in note
 
 
 def test_same_player_matching():
