@@ -45,6 +45,11 @@ function PredictionsTable({ board, loading, error, rawCount = 0, threshold, onCl
                 <span className="r-code mono">{g.Home}</span>
                 {pickHome && <span className="r-pickflag">PICK</span>}
               </div>
+              {g.Lineup_Note && (
+                <div className="r-lineup" title="Lineup adjustment applied to this prediction">
+                  {g.Lineup_Note}
+                </div>
+              )}
             </div>
 
             <div className="r-scale">

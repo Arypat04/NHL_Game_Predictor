@@ -96,7 +96,41 @@ class NFLPredictor:
     def __init__(self):
         self._results: pd.DataFrame  = pd.DataFrame()
         self._schedule: pd.DataFrame = pd.DataFrame()
+        self._lineup = None            # live QB-injury provider, built on demand
         self._load()
+
+    def _lineup_provider(self):
+        """Lazily build the live starting-QB injury provider (one ESPN fetch +
+        the QB-value profiles). Built only when a future slate needs it, so the
+        historical result backfill never touches the live feed."""
+        if self._lineup is None:
+            from .lineup import NFLLineup
+            self._lineup = NFLLineup()
+        return self._lineup
+
+    def _lineup_adj(self, home: str, away: str, target: pd.Timestamp) -> tuple[float, float]:
+        """QB lineup adjustment in Elo points for (home, away) on `target`.
+        Applies ONLY to today/future games — the injury feed describes the
+        present, so applying it to a past date would be both wrong and leaky.
+        Falls back to (0, 0) on any missing data (team-only Elo)."""
+        if target.normalize() < pd.Timestamp.now().normalize():
+            return (0.0, 0.0)
+        try:
+            return self._lineup_provider().adj(home, away)
+        except Exception:
+            return (0.0, 0.0)
+
+    def _lineup_note(self, home: str, away: str, target: pd.Timestamp) -> str | None:
+        """UI note about a QB situation in this game, e.g. 'PHI: QB Out', or None.
+        Future games only (same reason as _lineup_adj)."""
+        if target.normalize() < pd.Timestamp.now().normalize():
+            return None
+        try:
+            prov = self._lineup_provider()
+            parts = [f"{t}: {n}" for t, n in ((home, prov.note(home)), (away, prov.note(away))) if n]
+            return "  ".join(parts) if parts else None
+        except Exception:
+            return None
 
     def _load(self) -> None:
         team = _load_team_data()
@@ -138,7 +172,9 @@ class NFLPredictor:
             away = g.get("Opp_abbrev") or TEAM_NAME_TO_ABBREV.get(g.get("Opp", ""))
             if not away:
                 continue
-            p = model.prob_home(home, away)
+            adj_home, adj_away = self._lineup_adj(home, away, target)
+            p = model.prob_home(home, away, home_adj=adj_home, away_adj=adj_away)
+            note = self._lineup_note(home, away, target)
             rows.append({
                 "Time":             g.get("Time", ""),
                 "Away":             away,
@@ -147,6 +183,7 @@ class NFLPredictor:
                 "Home_Win_Prob":    p,
                 "Away_Win_Prob":    1 - p,
                 "Confidence":       max(p, 1 - p),
+                "Lineup_Note":      note,
             })
 
         if not rows:

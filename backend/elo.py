@@ -109,12 +109,18 @@ class Elo:
         out: list[float] = []
         use_mov = self.mov_c is not None and "margin" in games.columns
         use_rest = self.rest_scale and "home_rest" in games.columns
+        # optional per-game lineup adjustment (Elo points): affects the RECORDED
+        # prediction only, never the rating update — ratings stay team-only so a
+        # lineup overlay never distorts what the model learns.
+        use_adj = "home_adj" in games.columns and "away_adj" in games.columns
         margins = games["margin"] if use_mov else [None] * len(games)
         h_rest = games["home_rest"] if use_rest else [None] * len(games)
         a_rest = games["away_rest"] if use_rest else [None] * len(games)
-        for home, away, y, season, margin, hr, ar in zip(
+        h_adj = games["home_adj"] if use_adj else [0.0] * len(games)
+        a_adj = games["away_adj"] if use_adj else [0.0] * len(games)
+        for home, away, y, season, margin, hr, ar, ha, aa in zip(
             games["home"], games["away"], games["home_win"], games["Season"],
-            margins, h_rest, a_rest, strict=False,
+            margins, h_rest, a_rest, h_adj, a_adj, strict=False,
         ):
             if season != cur_season:                       # season rollover
                 cur_season = season
@@ -122,9 +128,10 @@ class Elo:
                     self.rating[t] = self.base + self.regress * (self.rating[t] - self.base)
             rh = self.rating.get(home, self.base)
             ra = self.rating.get(away, self.base)
-            p = self._p_home(rh, ra, hr, ar)
+            p = self._p_home(rh, ra, hr, ar)               # team-only → drives the update
             if record:
-                out.append(p)
+                # lineup-adjusted prediction (== p when no adjustment present)
+                out.append(self._p_home(rh, ra, hr, ar, ha or 0.0, aa or 0.0))
             # margin-of-victory multiplier: bigger wins move ratings more, damped
             # for a favored winner so top teams don't run away. Falls back to the
             # plain update when a margin is missing.

@@ -146,6 +146,7 @@ class MLBPredictor:
                 "Home_Win_Prob":    p,
                 "Away_Win_Prob":    1 - p,
                 "Confidence":       max(p, 1 - p),
+                "Lineup_Note":      None,     # reserved for a pitcher-aware note
             })
 
         if not rows:

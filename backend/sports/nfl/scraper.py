@@ -106,6 +106,7 @@ def _parse_event(ev: dict) -> dict | None:
     as_ = _to_int(away.get("score"))
     completed = bool(status.get("completed"))
     return {
+        "event_id": ev.get("id"),
         "date": date_et, "time": time_et,
         "home": home_ab, "away": away_ab,
         "home_score": hs, "away_score": as_,
@@ -207,6 +208,122 @@ def build_current_season(label: int = CURRENT_SEASON) -> pd.DataFrame:
 # build_schedule_df is an alias: the current-season frame already carries both
 # the schedule (future rows, Rslt=None) and results (completed rows).
 build_schedule_df = build_current_season
+
+
+# ---------------------------------------------------------------------------
+# Starting-QB capture (for the lineup-aware predictor, sports/nfl/qb_value.py)
+# ---------------------------------------------------------------------------
+# Each completed game's boxscore passing leader (first athlete = most attempts =
+# the de-facto starter) + that game's passer rating. One /summary call per game,
+# so a full backfill is ~1 call/game — the weekly refresh only fetches the few
+# new games of the current season. Falls back silently (QB stays unknown → the
+# predictor uses team-only Elo for that game).
+
+SUMMARY = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary"
+QB_STARTS_CSV = os.path.join(DATA_DIR, "nfl_qb_starts.csv")
+QB_WORKERS = 8
+
+
+def _summary_get(event_id: str) -> dict | None:
+    for attempt in range(HTTP_RETRIES):
+        try:
+            r = requests.get(SUMMARY, params={"event": event_id},
+                             headers=HEADERS, timeout=20)
+            if r.status_code == 200:
+                return r.json()
+        except requests.RequestException:
+            pass
+        time.sleep(1.0 * (attempt + 1))
+    return None
+
+
+def _pass_attempts(c_att) -> int:
+    try:
+        return int(str(c_att).split("/")[1])
+    except (IndexError, ValueError):
+        return 0
+
+
+def starting_qbs(event_id: str, date_et: str, season: int,
+                 summary: dict | None = None) -> list[dict]:
+    """[{Date, Season, Team, QB, ATT, YDS, RTG}] — the starting QB per team for
+    one completed game (first passing athlete = starter). `summary` may be passed
+    in to avoid a re-fetch; otherwise it's fetched."""
+    s = summary if summary is not None else _summary_get(event_id)
+    rows = []
+    for tp in (s or {}).get("boxscore", {}).get("players", []):
+        team = norm(tp.get("team", {}).get("abbreviation", ""))
+        if team not in VALID_ABBREVS:
+            continue
+        for stat in tp.get("statistics", []):
+            if stat.get("name") != "passing":
+                continue
+            athletes = stat.get("athletes", [])
+            if not athletes:
+                continue
+            labels = stat.get("labels", [])
+            vals = dict(zip(labels, athletes[0].get("stats", [])))
+            rows.append({
+                "Date": date_et, "Season": season, "Team": team,
+                "QB": athletes[0].get("athlete", {}).get("displayName"),
+                "ATT": _pass_attempts(vals.get("C/ATT", "")),
+                "YDS": _to_int(vals.get("YDS")),
+                "RTG": vals.get("RTG"),
+            })
+    return rows
+
+
+def scrape_qb_starts(seasons: list[int], max_workers: int = QB_WORKERS) -> pd.DataFrame:
+    """Starting QB + passer rating per team-game across `seasons`. Enumerates the
+    scoreboard (keeping event ids), then fetches each completed game's summary
+    concurrently. Returns a DataFrame (Date/Season/Team/QB/ATT/YDS/RTG)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    events = []
+    for label in seasons:
+        season_events = [(g["event_id"], g["date"], label)
+                         for g in enumerate_games(label)
+                         if g["completed"] and g["event_id"]]
+        print(f"  {label}: {len(season_events)} completed games")
+        events += season_events
+
+    rows: list[dict] = []
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        futs = {ex.submit(starting_qbs, eid, date, season): eid
+                for eid, date, season in events}
+        for done, fut in enumerate(as_completed(futs), 1):
+            rows += fut.result()
+            if done % 200 == 0:
+                print(f"    {done}/{len(events)} games")
+
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df["Date"] = pd.to_datetime(df["Date"])
+        df["RTG"] = pd.to_numeric(df["RTG"], errors="coerce")
+        df = df.sort_values(["Date", "Team"]).reset_index(drop=True)
+    return df
+
+
+def refresh_qb_starts(seasons: list[int] | None = None) -> pd.DataFrame:
+    """Scrape QB starts for `seasons` (default: all training + current), write the
+    CSV, and upsert to MongoDB when configured. Returns the DataFrame."""
+    if seasons is None:
+        seasons = list(TRAINING_SEASONS) + [CURRENT_SEASON]
+    print(f"=== Capturing NFL starting QBs {seasons[0]}–{seasons[-1]} (ESPN) ===")
+    df = scrape_qb_starts(seasons)
+    if df.empty:
+        print("  ⚠ No QB starts captured")
+        return df
+    os.makedirs(DATA_DIR, exist_ok=True)
+    df.to_csv(QB_STARTS_CSV, index=False)
+    print(f"✓ Saved {QB_STARTS_CSV} ({len(df):,} team-game rows, {df['QB'].nunique()} QBs)")
+    if os.getenv("MONGODB_URI"):
+        try:
+            from .database import upsert_qb_starts
+            print(f"  ✓ MongoDB qb_starts: {upsert_qb_starts(df):,} rows upserted")
+        except Exception as e:
+            print(f"  ⚠ MongoDB QB write failed: {e}")
+    return df
 
 
 # ---------------------------------------------------------------------------

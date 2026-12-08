@@ -6,8 +6,11 @@ baseline only needs scores, so the schema is minimal: points-for / points-agains
 and the game context. Mirrors the other sports' database.py so main.py and
 the weekly refresh treat every sport the same way.
 
-Collections: games, schedule, results, predictions, edges.
+Collections: games, schedule, results, predictions, edges, qb_starts.
 """
+
+import pandas as pd
+from pymongo import UpdateOne
 
 from base_database import BaseDatabase
 
@@ -18,6 +21,11 @@ COLLECTIONS = {
     "predictions": "predictions",
     "edges":       "edges",
 }
+
+# Raw per-game starting-QB rows (Date/Season/Team/QB/ATT/YDS/RTG) for the
+# lineup-aware predictor. The web app reads these on startup instead of
+# re-collecting from ESPN; the scraper / weekly refresh writes them.
+QB_STARTS_COLLECTION = "nfl_qb_starts"
 
 # Stat columns stored as numbers, not strings.
 NUMERIC_COLS = {"pf", "pa", "season", "gp"}
@@ -62,6 +70,48 @@ def get_game_keys() -> set[tuple[str, str]]:
         except Exception:
             continue
     return keys
+
+
+def upsert_qb_starts(df: pd.DataFrame) -> int:
+    """Upsert raw starting-QB rows, keyed by (date, team) — one starter per team
+    per game."""
+    conn = db.get_db()
+    if conn is None or df.empty:
+        return 0
+    ops = []
+    for _, row in df.iterrows():
+        doc = {k: (None if pd.isna(v) else v) for k, v in row.items()}
+        if doc.get("Date") is not None:
+            doc["Date"] = pd.to_datetime(doc["Date"])
+        ops.append(UpdateOne({"Date": doc.get("Date"), "Team": doc.get("Team")},
+                             {"$set": doc}, upsert=True))
+    return db._bulk_write_chunks(QB_STARTS_COLLECTION, ops)
+
+
+def qb_start_counts() -> dict[int, int]:
+    """{season: rows stored} for nfl_qb_starts — lets the weekly refresh skip
+    completed seasons, whose starts are immutable once the season ends."""
+    conn = db.get_db()
+    if conn is None:
+        return {}
+    out = {}
+    for season in conn[QB_STARTS_COLLECTION].distinct("Season"):
+        try:
+            out[int(season)] = conn[QB_STARTS_COLLECTION].count_documents({"Season": season})
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def get_qb_starts() -> pd.DataFrame:
+    """All raw starting-QB rows from MongoDB."""
+    conn = db.get_db()
+    if conn is None:
+        return pd.DataFrame()
+    rows = pd.DataFrame(list(conn[QB_STARTS_COLLECTION].find({}, {"_id": 0})))
+    if not rows.empty and "Date" in rows.columns:
+        rows["Date"] = pd.to_datetime(rows["Date"])
+    return rows
 
 
 get_db            = db.get_db

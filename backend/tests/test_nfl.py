@@ -1,8 +1,11 @@
 """NFL predictor, team-constant and database tests."""
 
+import pandas as pd
 import pytest
 
 from sports.nfl import database as nfl_database
+from sports.nfl import qb_value
+from sports.nfl.lineup import NFLLineup, _same_player
 from conftest import PUBLIC_PREDICTION_COLS, first_date_with_games
 from sports.nfl.predictor import NFLPredictor, SCHEDULE_CSV
 from sports.nfl.teams import RELOCATION_MAP, TEAM_NAME_TO_ABBREV, VALID_ABBREVS
@@ -91,3 +94,78 @@ def test_clean_doc_normalizes_and_coerces():
     assert doc["pa"] == 20.0
     assert doc["team"] == "KC"
     assert doc["rslt"] == "W"
+
+
+# -- QB value model (pure, no network) ----------------------------------------
+
+def _qb_frame():
+    """Star QB starts weeks 1-6 (high RTG), a weak backup starts week 7."""
+    rows = [("2024-09-0%d" % d, 2024, "AAA", "Star QB", 110.0) for d in range(1, 7)]
+    rows.append(("2024-10-15", 2024, "AAA", "Backup Guy", 55.0))
+    return pd.DataFrame(rows, columns=["Date", "Season", "Team", "QB", "RTG"])
+
+
+def test_qb_quality_has_no_outcome_leakage():
+    q = qb_value.as_of_quality(_qb_frame())
+    first = q[q["QB"] == "Star QB"].sort_values("Date").iloc[0]
+    # a QB's first start is valued at league average, never his own game RTG
+    assert first["quality"] == pytest.approx(qb_value.LEAGUE_AVG_RTG)
+
+
+def test_usual_starter_has_zero_delta():
+    q = qb_value.as_of_quality(_qb_frame())
+    assert (q[q["QB"] == "Star QB"]["delta_rtg"].abs() < 1e-9).all()
+
+
+def test_weaker_backup_gets_negative_delta():
+    q = qb_value.as_of_quality(_qb_frame())
+    backup = q[q["QB"] == "Backup Guy"].iloc[0]
+    assert backup["delta_rtg"] < 0
+    assert qb_value.delta_to_elo(backup["delta_rtg"]) < 0
+
+
+def test_as_of_quality_safe_on_empty():
+    assert qb_value.as_of_quality(pd.DataFrame()).empty
+
+
+# -- live lineup provider (pure, injected state — no network) -----------------
+
+def _provider():
+    lu = NFLLineup(qb_starts=pd.DataFrame())     # empty → no CSV/Mongo load
+    lu._profiles = {"AAA": {"primary": "Star QB", "primary_quality": 110.0,
+                            "last_starter": "Star QB", "last_quality": 110.0}}
+    lu._ready = True
+    return lu
+
+
+def test_lineup_starter_out_lowers_rating():
+    lu = _provider()
+    lu._injuries = {"AAA": [{"name": "Star QB", "status": "Out"}]}
+    assert lu._team_adj("AAA") < 0
+    assert lu.adj("AAA", "BBB") == (lu._team_adj("AAA"), 0.0)
+    assert lu.note("AAA") == "QB Out"
+
+
+def test_lineup_questionable_is_partial():
+    out, ques = _provider(), _provider()
+    out._injuries = {"AAA": [{"name": "Star QB", "status": "Out"}]}
+    ques._injuries = {"AAA": [{"name": "Star QB", "status": "Questionable"}]}
+    # a questionable starter is a smaller deduction than a ruled-out one
+    assert ques._team_adj("AAA") < 0
+    assert abs(ques._team_adj("AAA")) < abs(out._team_adj("AAA"))
+
+
+def test_lineup_healthy_or_absent_starter_no_adjustment():
+    lu = _provider()
+    lu._injuries = {"AAA": [{"name": "Star QB", "status": "Active"}]}
+    assert lu._team_adj("AAA") == 0.0
+    lu._injuries = {}                                   # not on the report → plays
+    assert lu._team_adj("AAA") == 0.0
+    assert lu._team_adj("ZZZ") == 0.0                   # unknown team
+    assert lu.note("AAA") is None
+
+
+def test_same_player_matching():
+    assert _same_player("Patrick Mahomes", "patrick mahomes")
+    assert _same_player("Gardner Minshew II", "Gardner Minshew")
+    assert not _same_player("Josh Allen", "Kyler Murray")

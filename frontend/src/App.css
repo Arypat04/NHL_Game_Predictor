@@ -187,6 +187,11 @@
   color: var(--signal); border: 1px solid var(--signal); border-radius: 3px; padding: 0 4px;
   line-height: 1.5;
 }
+/* lineup note (e.g. "NE: QB Out") — a key starter change folded into the model */
+.r-lineup {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 500; letter-spacing: 0.02em;
+  color: var(--warn, #c2703d); margin-top: 1px;
+}
 
 /* the signature scale sits in its own column */
 .r-scale { min-width: 0; }

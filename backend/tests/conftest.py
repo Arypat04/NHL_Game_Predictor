@@ -18,7 +18,7 @@ os.environ.pop("MONGODB_URI", None)
 # Public columns every predict_date() result must expose (and nothing internal).
 PUBLIC_PREDICTION_COLS = [
     "Time", "Away", "Home", "Predicted_Winner",
-    "Home_Win_Prob", "Away_Win_Prob", "Confidence",
+    "Home_Win_Prob", "Away_Win_Prob", "Confidence", "Lineup_Note",
 ]
 
 

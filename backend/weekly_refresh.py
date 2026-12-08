@@ -81,6 +81,14 @@ def refresh_nfl() -> None:
     done = cur[cur["Rslt"].notna()]
     if not done.empty:
         print(f"  games:    {upsert_games(done):,} upserted")
+
+    # starting QBs for the current season (lineup-aware predictor) — one summary
+    # call per completed game, current season only; past seasons are immutable.
+    try:
+        S.refresh_qb_starts([S.CURRENT_SEASON])
+    except Exception as e:
+        print(f"  ⚠ QB starts refresh failed: {e}")
+
     S.generate_results(cur)
     from sports.nfl.database import set_refresh_time
     set_refresh_time()

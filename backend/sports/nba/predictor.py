@@ -150,6 +150,7 @@ class NBAPredictor:
                 "Home_Win_Prob":    p,
                 "Away_Win_Prob":    1 - p,
                 "Confidence":       max(p, 1 - p),
+                "Lineup_Note":      None,     # reserved for an injury-aware note
             })
 
         if not rows:
