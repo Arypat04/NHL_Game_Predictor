@@ -166,3 +166,33 @@ def test_bench_player_out_absent_from_note():
 def test_surname_strips_suffix():
     assert _surname("Jaren Jackson Jr.") == "jackson"
     assert _surname("Nikola Jokić") == "jokić"
+
+
+# -- precomputed value template (predict-time reads this, not raw box) --------
+
+def test_compute_value_table_empty_safe():
+    import sports.nba.lineup as L
+    assert L.compute_value_table(pd.DataFrame(), pd.DataFrame()).empty
+
+
+def test_load_value_table_prefers_stored_template(monkeypatch):
+    import sports.nba.lineup as L
+    from sports.nba import database as D
+    table = pd.DataFrame({"Player": ["Sentinel"], "Team": ["DEN"],
+                          "GP": [40], "Elo": [50.0]})
+    monkeypatch.setenv("MONGODB_URI", "mongodb://stub")
+    monkeypatch.setattr(D, "get_player_values", lambda: table)
+    out = L._load_value_table()                 # uses the template, never recomputes
+    assert list(out["Player"]) == ["Sentinel"]
+
+
+def test_value_table_feeds_injury_adjustment(monkeypatch):
+    import sports.nba.lineup as L
+    table = pd.DataFrame({"Player": ["Nikola Jokic", "Bench Guy"],
+                          "Team": ["DEN", "DEN"], "GP": [60, 50], "Elo": [120.0, 3.0]})
+    monkeypatch.setattr(L, "_fetch_injuries",
+                        lambda: {"DEN": [{"name": "Nikola Jokic", "status": "Out"}]})
+    lu = L.NBALineup(value_table=table)         # predict-time path: template, not box
+    lu._ensure()
+    assert lu._team_adj("DEN") == pytest.approx(-120.0)
+    assert lu.adj("DEN", "LAL") == (-120.0, 0.0)

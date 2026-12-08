@@ -130,3 +130,32 @@ def test_pitcher_or_unknown_name_ignored():
     assert lu._team_adj("LAD") == 0.0
     assert lu._team_adj("ZZZ") == 0.0
     assert lu.note("LAD") is None
+
+
+# -- precomputed value template (predict-time reads this, not raw box) --------
+
+def test_compute_value_table_empty_safe():
+    import sports.mlb.lineup as L
+    assert L.compute_value_table(pd.DataFrame(), pd.DataFrame()).empty
+
+
+def test_load_value_table_prefers_stored_template(monkeypatch):
+    import sports.mlb.lineup as L
+    from sports.mlb import database as D
+    table = pd.DataFrame({"Player": ["Sentinel"], "Team": ["LAD"],
+                          "GP": [120], "Elo": [25.0]})
+    monkeypatch.setenv("MONGODB_URI", "mongodb://stub")
+    monkeypatch.setattr(D, "get_player_values", lambda: table)
+    assert list(L._load_value_table()["Player"]) == ["Sentinel"]
+
+
+def test_value_table_feeds_injury_adjustment(monkeypatch):
+    import sports.mlb.lineup as L
+    table = pd.DataFrame({"Player": ["Shohei Ohtani", "Utility Guy"],
+                          "Team": ["LAD", "LAD"], "GP": [150, 80], "Elo": [35.0, 3.0]})
+    monkeypatch.setattr(L, "_fetch_injuries",
+                        lambda: {"LAD": [{"name": "Shohei Ohtani", "status": "Out"}]})
+    lu = L.MLBLineup(value_table=table)
+    lu._ensure()
+    assert lu._team_adj("LAD") == pytest.approx(-35.0)
+    assert lu.adj("LAD", "SF") == (-35.0, 0.0)

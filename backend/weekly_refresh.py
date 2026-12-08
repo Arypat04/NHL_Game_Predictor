@@ -56,6 +56,13 @@ def refresh_nhl() -> None:
     except Exception as e:
         print(f"  ⚠ player-box refresh failed: {e}")
 
+    # recompute the small per-player value template the web app reads at predict time
+    try:
+        from sports.nhl.lineup import refresh_value_table
+        print(f"  values:   {refresh_value_table():,} player values stored")
+    except Exception as e:
+        print(f"  ⚠ value-table refresh failed: {e}")
+
     S.generate_results(sched)
     from sports.nhl.database import set_refresh_time
     set_refresh_time()
@@ -75,6 +82,13 @@ def refresh_mlb() -> None:
             S.refresh_player_box([S.CURRENT_SEASON])
         except Exception as e:
             print(f"  ⚠ player-box refresh failed: {e}")
+
+        # recompute the small per-player value template the web app reads
+        try:
+            from sports.mlb.lineup import refresh_value_table
+            print(f"  values:   {refresh_value_table():,} player values stored")
+        except Exception as e:
+            print(f"  ⚠ value-table refresh failed: {e}")
 
         S.generate_results(cur)
         from sports.mlb.database import set_refresh_time
@@ -108,6 +122,13 @@ def refresh_nfl() -> None:
     except Exception as e:
         print(f"  ⚠ player-box refresh failed: {e}")
 
+    # recompute the small per-player (skill) value template the web app reads
+    try:
+        from sports.nfl.lineup import refresh_value_table
+        print(f"  values:   {refresh_value_table():,} player values stored")
+    except Exception as e:
+        print(f"  ⚠ value-table refresh failed: {e}")
+
     S.generate_results(cur)
     from sports.nfl.database import set_refresh_time
     set_refresh_time()
@@ -133,6 +154,13 @@ def refresh_nba() -> None:
         S.refresh_player_box([S.CURRENT_SEASON])
     except Exception as e:
         print(f"  ⚠ player-box refresh failed: {e}")
+
+    # recompute the small per-player value template the web app reads
+    try:
+        from sports.nba.lineup import refresh_value_table
+        print(f"  values:   {refresh_value_table():,} player values stored")
+    except Exception as e:
+        print(f"  ⚠ value-table refresh failed: {e}")
 
     S.generate_results(cur)
     from sports.nba.database import set_refresh_time

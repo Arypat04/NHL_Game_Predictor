@@ -400,8 +400,12 @@ def scrape_player_box(label: int) -> pd.DataFrame:
 
 
 def refresh_player_box(seasons: list[int] | None = None) -> pd.DataFrame:
-    """Scrape per-player box scores for `seasons` (default: current), write the
-    per-season CSV, and upsert to MongoDB. Returns the combined frame."""
+    """Scrape per-player box scores for `seasons` (default: current) and write the
+    per-season CSV. Returns the combined frame.
+
+    Raw box scores are no longer upserted to MongoDB — they live on disk and feed
+    the offline value-table computation (lineup.refresh_value_table), which stores
+    only the small per-player value template the web app reads."""
     seasons = seasons or [CURRENT_SEASON]
     frames = []
     for label in seasons:
@@ -411,12 +415,6 @@ def refresh_player_box(seasons: list[int] | None = None) -> pd.DataFrame:
         out_csv = os.path.join(DATA_DIR, f"nba_player_box_{label}.csv")
         df.to_csv(out_csv, index=False)
         print(f"  ✓ {out_csv}: {len(df):,} rows, {df['Player'].nunique()} players")
-        if os.getenv("MONGODB_URI"):
-            try:
-                from .database import upsert_player_box
-                print(f"  ✓ MongoDB nba_player_box: {upsert_player_box(df):,} rows upserted")
-            except Exception as e:
-                print(f"  ⚠ MongoDB player-box write failed: {e}")
         frames.append(df)
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 

@@ -676,9 +676,14 @@ def scrape_player_box(label: int) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def refresh_player_box(seasons: list[int] | None = None) -> None:
-    """Scrape skater box + starting goalies for `seasons` (default: current), write
-    the per-season CSVs, and upsert to MongoDB. Goalie starts accumulate in one
-    CSV across seasons (matching the existing nhl_goalie_starts.csv)."""
+    """Scrape skater box + starting goalies for `seasons` (default: current) and
+    write the per-season CSVs. Goalie starts accumulate in one CSV across seasons
+    (matching the existing nhl_goalie_starts.csv).
+
+    Raw box scores / goalie starts are no longer upserted to MongoDB — they live
+    on disk and feed the offline value-table computation
+    (lineup.refresh_value_table), which stores only the small per-player value
+    template the web app reads."""
     seasons = seasons or [CURRENT_SEASON]
     goalie_csv = os.path.join(DATA_DIR, "nhl_goalie_starts.csv")
     all_goalies = []
@@ -692,20 +697,8 @@ def refresh_player_box(seasons: list[int] | None = None) -> None:
             scsv = os.path.join(DATA_DIR, f"nhl_skater_box_{label}.csv")
             sdf.to_csv(scsv, index=False)
             print(f"  ✓ {scsv}: {len(sdf):,} rows, {sdf['Player'].nunique()} skaters")
-            if os.getenv("MONGODB_URI"):
-                try:
-                    from .database import upsert_player_box
-                    print(f"  ✓ MongoDB nhl_player_box: {upsert_player_box(sdf):,} rows upserted")
-                except Exception as e:
-                    print(f"  ⚠ MongoDB skater-box write failed: {e}")
         if not gdf.empty:
             all_goalies.append(gdf)
-            if os.getenv("MONGODB_URI"):
-                try:
-                    from .database import upsert_goalie_starts
-                    print(f"  ✓ MongoDB nhl_goalie_starts: {upsert_goalie_starts(gdf):,} rows upserted")
-                except Exception as e:
-                    print(f"  ⚠ MongoDB goalie-starts write failed: {e}")
     if all_goalies:
         fresh = pd.concat(all_goalies, ignore_index=True)
         if not existing.empty:

@@ -58,14 +58,10 @@ def _match_key(name: str | None) -> str:
 
 
 def _load_skater_box() -> pd.DataFrame:
-    if os.getenv("MONGODB_URI"):
-        try:
-            from .database import get_player_box
-            df = get_player_box()
-            if not df.empty:
-                return df
-        except Exception:
-            pass
+    """Per-skater box rows from every nhl_skater_box_*.csv on disk.
+
+    Raw box scores live on disk, not in Atlas — only the small precomputed value
+    template is stored in MongoDB (see compute_value_table / refresh_value_table)."""
     frames = [pd.read_csv(p) for p in sorted(glob.glob(SKATER_BOX_GLOB)) if os.path.exists(p)]
     out = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     if not out.empty and "Date" in out.columns:
@@ -74,20 +70,55 @@ def _load_skater_box() -> pd.DataFrame:
 
 
 def _load_goalie_starts() -> pd.DataFrame:
-    if os.getenv("MONGODB_URI"):
-        try:
-            from .database import get_goalie_starts
-            df = get_goalie_starts()
-            if not df.empty:
-                return df
-        except Exception:
-            pass
+    """Per-start goalie rows from nhl_goalie_starts.csv on disk (all seasons)."""
     try:
         df = pd.read_csv(GOALIE_STARTS_CSV)
         df["Date"] = pd.to_datetime(df["Date"])
         return df
     except Exception:
         return pd.DataFrame()
+
+
+def compute_value_table(skater_box: pd.DataFrame | None = None,
+                        goalie_starts: pd.DataFrame | None = None,
+                        results: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Build the per-player Elo value table (skaters + goalies) from raw box
+    scores — columns Player, Team, GP, Elo, Pos. The expensive step; the refresh
+    job runs it offline and stores the result, and it is the predict-time
+    fallback when the stored template is missing."""
+    skaters = skater_box if skater_box is not None else _load_skater_box()
+    goalies = goalie_starts if goalie_starts is not None else _load_goalie_starts()
+    if skaters.empty and goalies.empty:
+        return pd.DataFrame(columns=["Player", "Team", "GP", "Elo", "Pos"])
+    if results is None:
+        try:
+            from .predictor import _load_team_data
+            results = elo.results_frame(_load_team_data(),
+                                        score_cols=("GF", "GA"), with_rest=True)
+        except Exception:
+            results = pd.DataFrame()
+    return player_value.player_values(skaters, goalies, results)
+
+
+def _load_value_table() -> pd.DataFrame:
+    """The precomputed value template (MongoDB) if present, else compute it from
+    the raw box scores on the fly (graceful fallback)."""
+    if os.getenv("MONGODB_URI"):
+        try:
+            from .database import get_player_values
+            t = get_player_values()
+            if not t.empty:
+                return t
+        except Exception:
+            pass
+    return compute_value_table()
+
+
+def refresh_value_table() -> int:
+    """Recompute the player-value template from raw box scores and store it in
+    MongoDB. Called by the weekly refresh once the box scores are up to date."""
+    from .database import upsert_player_values
+    return upsert_player_values(compute_value_table())
 
 
 def _fetch_injuries() -> dict[str, list[dict]]:
@@ -119,10 +150,12 @@ class NHLLineup:
 
     def __init__(self, skater_box: pd.DataFrame | None = None,
                  goalie_starts: pd.DataFrame | None = None,
-                 results: pd.DataFrame | None = None):
+                 results: pd.DataFrame | None = None,
+                 value_table: pd.DataFrame | None = None):
         self._skaters = skater_box
         self._goalies = goalie_starts
         self._results = results
+        self._table = value_table
         self._values: dict[str, dict[str, float]] = {}
         self._injuries: dict[str, list[dict]] = {}
         self._ready = False
@@ -130,18 +163,12 @@ class NHLLineup:
     def _ensure(self) -> None:
         if self._ready:
             return
-        skaters = self._skaters if self._skaters is not None else _load_skater_box()
-        goalies = self._goalies if self._goalies is not None else _load_goalie_starts()
-        results = self._results
-        if results is None:
-            try:
-                from .predictor import _load_team_data
-                results = elo.results_frame(_load_team_data(),
-                                            score_cols=("GF", "GA"), with_rest=True)
-            except Exception:
-                results = pd.DataFrame()
-        pv = (player_value.player_values(skaters, goalies, results)
-              if (not skaters.empty or not goalies.empty) else pd.DataFrame())
+        if self._skaters is not None or self._goalies is not None:   # explicit box
+            pv = compute_value_table(self._skaters, self._goalies, self._results)
+        elif self._table is not None:                                 # explicit table
+            pv = self._table
+        else:                                                          # template, else compute
+            pv = _load_value_table()
         for _, r in pv.iterrows():
             self._values.setdefault(str(r["Team"]), {})[_match_key(str(r["Player"]))] = float(r["Elo"])
         self._injuries = _fetch_injuries()

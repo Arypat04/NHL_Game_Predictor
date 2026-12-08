@@ -144,3 +144,34 @@ def test_healthy_or_unknown_no_adjustment():
     assert lu._team_adj("TOR") == 0.0
     assert lu._team_adj("ZZZ") == 0.0
     assert lu.note("TOR") is None
+
+
+# -- precomputed value template (predict-time reads this, not raw box) --------
+
+def test_compute_value_table_empty_safe():
+    import sports.nhl.lineup as L
+    assert L.compute_value_table(pd.DataFrame(), pd.DataFrame(), pd.DataFrame()).empty
+
+
+def test_load_value_table_prefers_stored_template(monkeypatch):
+    import sports.nhl.lineup as L
+    from sports.nhl import database as D
+    table = pd.DataFrame({"Player": ["Sentinel Skater"], "Team": ["TOR"],
+                          "GP": [40], "Elo": [55.0], "Pos": ["S"]})
+    monkeypatch.setenv("MONGODB_URI", "mongodb://stub")
+    monkeypatch.setattr(D, "get_player_values", lambda: table)
+    assert list(L._load_value_table()["Player"]) == ["Sentinel Skater"]
+
+
+def test_value_table_feeds_injury_adjustment(monkeypatch):
+    import sports.nhl.lineup as L
+    # template stores full names; _match_key bridges to the injury feed
+    table = pd.DataFrame({"Player": ["Auston Matthews", "Nth Scrub"],
+                          "Team": ["TOR", "TOR"], "GP": [50, 30],
+                          "Elo": [55.0, 4.0], "Pos": ["S", "S"]})
+    monkeypatch.setattr(L, "_fetch_injuries",
+                        lambda: {"TOR": [{"name": "Auston Matthews", "status": "Out"}]})
+    lu = L.NHLLineup(value_table=table)
+    lu._ensure()
+    assert lu._team_adj("TOR") == pytest.approx(-55.0)
+    assert lu.adj("TOR", "MTL") == (-55.0, 0.0)

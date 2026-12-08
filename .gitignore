@@ -16,8 +16,16 @@ backend/*_search_log.csv
 # Environment variables (never commit API keys)
 .env
 
-# Data files (large, reproducible from scraper)
-data/
+# Data files (large, reproducible from scraper) are ignored by default...
+data/*
+# ...except the per-player box scores + goalie starts, which feed the lineup
+# value model. They ship with the app so the deployed value table has a seed
+# base (Render's filesystem is ephemeral; only the small value template lives in
+# Atlas now). The cron rescrapes the current season and recomputes on top.
+!data/*_player_box_*.csv
+!data/*_skater_box_*.csv
+!data/*_batter_box_*.csv
+!data/nhl_goalie_starts.csv
 
 # Node
 frontend/node_modules/

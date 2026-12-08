@@ -42,19 +42,55 @@ MIN_NOTE_ELO = 10.0
 
 
 def _load_box() -> pd.DataFrame:
-    if os.getenv("MONGODB_URI"):
-        try:
-            from .database import get_player_box
-            df = get_player_box()
-            if not df.empty:
-                return df
-        except Exception:
-            pass
+    """Per-batter box rows from every mlb_batter_box_*.csv on disk.
+
+    Raw box scores live on disk, not in Atlas — only the small precomputed value
+    template is stored in MongoDB (see compute_value_table / refresh_value_table).
+    The refresh job rewrites the current-season CSV each run before recomputing."""
     frames = [pd.read_csv(p) for p in sorted(glob.glob(BOX_CSV_GLOB)) if os.path.exists(p)]
     out = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     if not out.empty and "Date" in out.columns:
         out["Date"] = pd.to_datetime(out["Date"])
     return out
+
+
+def compute_value_table(box: pd.DataFrame | None = None,
+                        results: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Build the per-hitter Elo value table from raw box scores — columns
+    Player, Team, GP, Elo. The expensive step; the refresh job runs it offline
+    and stores the result, and it is the predict-time fallback when the stored
+    template is missing."""
+    box = box if box is not None else _load_box()
+    if box.empty:
+        return pd.DataFrame(columns=["Player", "Team", "GP", "Elo"])
+    if results is None:
+        try:
+            from .predictor import _load_team_data
+            results = elo.results_frame(_load_team_data(), score_cols=("R", "RA"))
+        except Exception:
+            results = pd.DataFrame()
+    return player_value.player_values(box, results)
+
+
+def _load_value_table() -> pd.DataFrame:
+    """The precomputed value template (MongoDB) if present, else compute it from
+    the raw box scores on the fly (graceful fallback)."""
+    if os.getenv("MONGODB_URI"):
+        try:
+            from .database import get_player_values
+            t = get_player_values()
+            if not t.empty:
+                return t
+        except Exception:
+            pass
+    return compute_value_table()
+
+
+def refresh_value_table() -> int:
+    """Recompute the player-value template from raw box scores and store it in
+    MongoDB. Called by the weekly refresh once the box scores are up to date."""
+    from .database import upsert_player_values
+    return upsert_player_values(compute_value_table())
 
 
 def _fetch_injuries() -> dict[str, list[dict]]:
@@ -84,9 +120,11 @@ class MLBLineup:
     `results` is the predictor's completed-game frame (for Elo-per-run); omitted,
     it's loaded from disk so the provider stands alone."""
 
-    def __init__(self, box: pd.DataFrame | None = None, results: pd.DataFrame | None = None):
+    def __init__(self, box: pd.DataFrame | None = None, results: pd.DataFrame | None = None,
+                 value_table: pd.DataFrame | None = None):
         self._box = box
         self._results = results
+        self._table = value_table
         self._values: dict[str, dict[str, float]] = {}
         self._injuries: dict[str, list[dict]] = {}
         self._ready = False
@@ -94,15 +132,12 @@ class MLBLineup:
     def _ensure(self) -> None:
         if self._ready:
             return
-        box = self._box if self._box is not None else _load_box()
-        results = self._results
-        if results is None:
-            try:
-                from .predictor import _load_team_data
-                results = elo.results_frame(_load_team_data(), score_cols=("R", "RA"))
-            except Exception:
-                results = pd.DataFrame()
-        pv = player_value.player_values(box, results) if not box.empty else pd.DataFrame()
+        if self._box is not None:                 # explicit raw box (tests / ad-hoc)
+            pv = compute_value_table(self._box, self._results)
+        elif self._table is not None:             # explicit value table (tests)
+            pv = self._table
+        else:                                      # template first, else compute
+            pv = _load_value_table()
         for _, r in pv.iterrows():
             self._values.setdefault(str(r["Team"]), {})[str(r["Player"]).casefold()] = float(r["Elo"])
         self._injuries = _fetch_injuries()

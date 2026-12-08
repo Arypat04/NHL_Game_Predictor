@@ -131,6 +131,43 @@ class BaseDatabase:
                 print(f"⚠ Chunk write failed ({collection}, chunk {i // chunk_size + 1}): {e}")
         return total
 
+    # -- small "materialized view" collections (e.g. player value tables) ---
+
+    def replace_values(self, collection: str, df: pd.DataFrame,
+                       key_fields: list[str]) -> int:
+        """Replace the whole contents of a small collection with `df`.
+
+        Used for precomputed lookup tables (per-player Elo values) that are
+        recomputed in full each refresh. Instead of emptying the collection
+        first (which would leave a reader with nothing mid-write), every row is
+        upserted with a shared batch stamp, then rows from older batches are
+        deleted — so a concurrent reader always sees a complete table."""
+        db = self.get_db()
+        if db is None or df.empty:
+            return 0
+        stamp = datetime.utcnow()
+        ops = []
+        for _, row in df.iterrows():
+            doc = {k: (None if pd.isna(v) else v) for k, v in row.items()}
+            doc["_updated"] = stamp
+            ops.append(UpdateOne({f: doc.get(f) for f in key_fields},
+                                 {"$set": doc}, upsert=True))
+        written = self._bulk_write_chunks(collection, ops)
+        try:
+            db[collection].delete_many({"_updated": {"$lt": stamp}})
+        except Exception as e:
+            print(f"⚠ stale cleanup failed ({collection}): {e}")
+        return written
+
+    def get_values(self, collection: str) -> pd.DataFrame:
+        """Read a small lookup-table collection back as a DataFrame (without the
+        internal _id / _updated bookkeeping fields). Empty frame if unreachable."""
+        db = self.get_db()
+        if db is None:
+            return pd.DataFrame()
+        rows = pd.DataFrame(list(db[collection].find({}, {"_id": 0, "_updated": 0})))
+        return rows
+
     def _rows_to_ops(self, df: pd.DataFrame, key_fields: list[str]) -> list:
         operations = []
         for _, row in df.iterrows():

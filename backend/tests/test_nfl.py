@@ -187,3 +187,34 @@ def test_same_player_matching():
     assert _same_player("Patrick Mahomes", "patrick mahomes")
     assert _same_player("Gardner Minshew II", "Gardner Minshew")
     assert not _same_player("Josh Allen", "Kyler Murray")
+
+
+# -- precomputed skill-value template (predict-time reads this, not raw box) --
+
+def test_compute_value_table_empty_safe():
+    import sports.nfl.lineup as L
+    assert L.compute_value_table(pd.DataFrame(), pd.DataFrame()).empty
+
+
+def test_load_value_table_prefers_stored_template(monkeypatch):
+    import sports.nfl.lineup as L
+    from sports.nfl import database as D
+    table = pd.DataFrame({"Player": ["Sentinel"], "Team": ["AAA"],
+                          "GP": [16], "Elo": [40.0]})
+    monkeypatch.setenv("MONGODB_URI", "mongodb://stub")
+    monkeypatch.setattr(D, "get_player_values", lambda: table)
+    assert list(L._load_value_table()["Player"]) == ["Sentinel"]
+
+
+def test_value_table_feeds_skill_injury_adjustment(monkeypatch):
+    import sports.nfl.lineup as L
+    # skill values come from the template; QB value stays computed from qb_starts
+    table = pd.DataFrame({"Player": ["Justin Jefferson", "Bench Back"],
+                          "Team": ["AAA", "AAA"], "GP": [16, 16], "Elo": [40.0, 3.0]})
+    monkeypatch.setattr(L, "_fetch_injuries",
+                        lambda: {"AAA": [{"name": "Justin Jefferson",
+                                          "position": "WR", "status": "Out"}]})
+    lu = L.NFLLineup(qb_starts=pd.DataFrame(), value_table=table)
+    lu._ensure()
+    assert lu._skill_adj("AAA") == pytest.approx(-40.0)
+    assert lu._team_adj("AAA") == pytest.approx(-40.0)   # no QB out; profiles empty

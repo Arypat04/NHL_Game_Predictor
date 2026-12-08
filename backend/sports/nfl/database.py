@@ -31,6 +31,11 @@ QB_STARTS_COLLECTION = "nfl_qb_starts"
 # injury/availability adjustment (QB itself routes through the validated QB model).
 PLAYER_BOX_COLLECTION = "nfl_player_box"
 
+# Precomputed per-player (non-QB skill) Elo value table — the small "template"
+# the web app reads at predict time instead of recomputing from the raw box
+# scores. The QB value path stays computed from nfl_qb_starts.
+PLAYER_VALUES_COLLECTION = "nfl_player_values"
+
 # Stat columns stored as numbers, not strings.
 NUMERIC_COLS = {"pf", "pa", "season", "gp"}
 
@@ -154,6 +159,16 @@ def get_player_box() -> pd.DataFrame:
     if not rows.empty and "Date" in rows.columns:
         rows["Date"] = pd.to_datetime(rows["Date"])
     return rows
+
+
+def upsert_player_values(df: pd.DataFrame) -> int:
+    """Replace the precomputed player-value table (keyed by Player, Team)."""
+    return db.replace_values(PLAYER_VALUES_COLLECTION, df, ["Player", "Team"])
+
+
+def get_player_values() -> pd.DataFrame:
+    """Read the precomputed player-value table. Empty frame if unavailable."""
+    return db.get_values(PLAYER_VALUES_COLLECTION)
 
 
 get_db            = db.get_db

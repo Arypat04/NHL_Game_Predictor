@@ -33,6 +33,11 @@ COLLECTIONS = {
 PLAYER_BOX_COLLECTION = "nhl_player_box"
 GOALIE_STARTS_COLLECTION = "nhl_goalie_starts"
 
+# Precomputed per-player Elo value table (skaters + goalies) — the small
+# "template" the web app reads at predict time instead of recomputing from the
+# raw box scores. Columns: Player, Team, GP, Elo, Pos.
+PLAYER_VALUES_COLLECTION = "nhl_player_values"
+
 # Stat columns that must be stored as floats, not strings
 NUMERIC_COLS = {
     "gf", "ga", "sog", "pim", "ppg", "ppo", "shg",
@@ -158,6 +163,16 @@ def get_goalie_starts() -> pd.DataFrame:
     if not rows.empty and "Date" in rows.columns:
         rows["Date"] = pd.to_datetime(rows["Date"])
     return rows
+
+
+def upsert_player_values(df: pd.DataFrame) -> int:
+    """Replace the precomputed player-value table (keyed by Player, Team)."""
+    return db.replace_values(PLAYER_VALUES_COLLECTION, df, ["Player", "Team"])
+
+
+def get_player_values() -> pd.DataFrame:
+    """Read the precomputed player-value table. Empty frame if unavailable."""
+    return db.get_values(PLAYER_VALUES_COLLECTION)
 
 
 get_db            = db.get_db
