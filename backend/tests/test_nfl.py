@@ -218,3 +218,14 @@ def test_value_table_feeds_skill_injury_adjustment(monkeypatch):
     lu._ensure()
     assert lu._skill_adj("AAA") == pytest.approx(-40.0)
     assert lu._team_adj("AAA") == pytest.approx(-40.0)   # no QB out; profiles empty
+
+
+def test_predictions_payload_is_json_serializable(predictions):
+    # an all-None optional column (e.g. Lineup_Note with nothing flagged) must not
+    # become NaN — FastAPI's response render rejects NaN (allow_nan=False) -> 500
+    from fastapi.encoders import jsonable_encoder
+    from starlette.responses import JSONResponse
+    payload = jsonable_encoder(predictions.to_dict(orient="records"))
+    JSONResponse(payload).render(payload)                       # raises on NaN
+    assert all(r["Lineup_Note"] is None or isinstance(r["Lineup_Note"], str)
+               for r in payload)

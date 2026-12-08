@@ -1,3 +1,4 @@
+import math
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -262,6 +263,13 @@ def get_predictions(request: Request, date: str, sport: str = "nhl"):
         return []
 
     payload = results.to_dict(orient="records")
+
+    # Guard: a NaN (e.g. an all-empty optional column pandas coerced to float) is
+    # not JSON-compliant and would 500 the response render. Coerce NaN -> null.
+    payload = [
+        {k: (None if isinstance(v, float) and math.isnan(v) else v) for k, v in rec.items()}
+        for rec in payload
+    ]
 
     # MLB: live-check for postponements so predictions stay accurate
     # even if the scraper hasn't been re-run since the postponement was announced

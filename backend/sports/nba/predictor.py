@@ -192,7 +192,14 @@ class NBAPredictor:
 
         if not rows:
             return None
-        return pd.DataFrame(rows).sort_values("Time").reset_index(drop=True)
+        out = pd.DataFrame(rows).sort_values("Time").reset_index(drop=True)
+        # Lineup_Note is None when nothing is flagged; an all-None column is coerced
+        # to float NaN, which is not JSON-compliant and 500s the API response. Keep
+        # it as object/None so it serializes to null.
+        if "Lineup_Note" in out.columns:
+            out["Lineup_Note"] = out["Lineup_Note"].astype(object).where(
+                out["Lineup_Note"].notna(), None)
+        return out
 
 
 def predict_games(date: str = "today") -> pd.DataFrame | None:
