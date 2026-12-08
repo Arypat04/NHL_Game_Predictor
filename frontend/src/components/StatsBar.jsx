@@ -1,6 +1,6 @@
 /* Renders the instrument status readouts as a fragment of .stat cells; App
    wraps them in the header strip (desktop) and a stacked strip (mobile). */
-function StatsBar({ status, oddsLive }) {
+function StatsBar({ status, oddsLive, showOdds = true }) {
   const acc = status ? `${(status.season_accuracy * 100).toFixed(1)}%` : "—"
   const n   = status ? status.total_predictions.toLocaleString() : "—"
   const updated = status?.data_updated
@@ -25,13 +25,15 @@ function StatsBar({ status, oddsLive }) {
         <span className="stat-k">Updated</span>
         <span className="stat-v">{updated}</span>
       </div>
-      <div className="stat">
-        <span className="stat-k">Odds feed</span>
-        <span className="stat-v stat-live">
-          <span className={`dot ${feedDot}`} />
-          {feedLabel}
-        </span>
-      </div>
+      {showOdds && (
+        <div className="stat">
+          <span className="stat-k">Odds feed</span>
+          <span className="stat-v stat-live">
+            <span className={`dot ${feedDot}`} />
+            {feedLabel}
+          </span>
+        </div>
+      )}
     </>
   )
 }

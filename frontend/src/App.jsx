@@ -1,10 +1,12 @@
 import { useState, useEffect, useMemo, useCallback } from "react"
 import DateTabs from "./components/DateTabs"
-import BoardTable from "./components/BoardTable"
+import PredictionsTable from "./components/PredictionsTable"
+import EdgesTable from "./components/EdgesTable"
 import ResultsTable from "./components/ResultsTable"
 import StatsBar from "./components/StatsBar"
 import BetTypeTabs from "./components/BetTypeTabs"
 import SportTabs from "./components/SportTabs"
+import ViewTabs from "./components/ViewTabs"
 import Legend from "./components/Legend"
 import { IconSun, IconMoon } from "./components/Icons"
 import { getPredictions, getResults, getStatus, toAPIDate, getEdges } from "./services/api"
@@ -17,6 +19,8 @@ function App() {
   const getInitialDate = () => params().get("date") || todayStr
   const getInitialSport = () =>
     ["nhl", "mlb", "nfl", "nba"].includes(params().get("sport")) ? params().get("sport") : "nhl"
+  const getInitialView = () =>
+    ["predictions", "edges"].includes(params().get("view")) ? params().get("view") : "predictions"
   const getInitialMode = () =>
     ["value", "confidence", "time"].includes(params().get("sort")) ? params().get("sort") : "value"
   const getInitialConf = () => {
@@ -43,6 +47,7 @@ function App() {
     return "dark"
   })
   const [betType, setBetType] = useState("moneyline")
+  const [view, setView] = useState(getInitialView)
 
   const [predictions, setPredictions] = useState([])
   const [loading, setLoading] = useState(false)
@@ -96,6 +101,13 @@ function App() {
     window.history.pushState({}, "", url)
   }, [])
 
+  const handleViewSelect = useCallback((newView) => {
+    setView(newView)
+    const url = new URL(window.location)
+    url.searchParams.set("view", newView)
+    window.history.pushState({}, "", url)
+  }, [])
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme)
     try { localStorage.setItem("linelab-theme", theme) } catch { /* storage blocked */ }
@@ -106,6 +118,7 @@ function App() {
     const onPop = () => {
       setSelectedDate(getInitialDate())
       setSport(getInitialSport())
+      setView(getInitialView())
       setBoardModeState(getInitialMode())
       setMinConfidenceState(getInitialConf())
       setSplitsOnlyState(getInitialSplits())
@@ -118,8 +131,8 @@ function App() {
     let cancelled = false
     async function fetchData() {
       setLoading(true); setResultsLoading(true)
-      setError(null); setResultsError(null); setEdgesError(null)
-      setPredictions([]); setResults([]); setEdges([])
+      setError(null); setResultsError(null)
+      setPredictions([]); setResults([])
 
       try { const d = await getPredictions(selectedDate, sport); if (!cancelled) setPredictions(d) }
       catch (err) { if (!cancelled) setError(err) }
@@ -129,14 +142,23 @@ function App() {
       catch (err) { if (!cancelled) setResultsError(err) }
       finally { if (!cancelled) setResultsLoading(false) }
 
-      try { const d = await getEdges(selectedDate, sport); if (!cancelled) setEdges(d) }
-      catch (err) { if (!cancelled) setEdgesError(err) }
-
       if (!cancelled) setLastUpdated(new Date())
     }
     fetchData()
     return () => { cancelled = true }
   }, [selectedDate, sport, reloadKey])
+
+  // Edges carry the live-odds layer — fetch them only in the Edges view so the
+  // default Predictions view never spends Odds-API quota.
+  useEffect(() => {
+    if (view !== "edges") { setEdges([]); setEdgesError(null); return }
+    let cancelled = false
+    setEdgesError(null); setEdges([])
+    getEdges(selectedDate, sport)
+      .then((d) => { if (!cancelled) setEdges(d) })
+      .catch((err) => { if (!cancelled) setEdgesError(err) })
+    return () => { cancelled = true }
+  }, [view, selectedDate, sport, reloadKey])
 
   // while the model is warming (503 cold start), poll until it answers — so the
   // "readings will appear automatically" promise is actually kept
@@ -148,12 +170,14 @@ function App() {
         const d = await getPredictions(selectedDate, sport)
         if (cancelled) return
         setPredictions(d); setError(null)
-        try { setEdges(await getEdges(selectedDate, sport)) } catch { /* edges optional */ }
+        if (view === "edges") {
+          try { setEdges(await getEdges(selectedDate, sport)) } catch { /* edges optional */ }
+        }
         setLastUpdated(new Date())
       } catch { /* still warming */ }
     }, 5000)
     return () => { cancelled = true; clearInterval(id) }
-  }, [error, selectedDate, sport])
+  }, [error, selectedDate, sport, view])
 
   useEffect(() => {
     async function fetchStatus() {
@@ -166,30 +190,40 @@ function App() {
     if (!isToday) return
     const interval = setInterval(async () => {
       try {
-        const [r, e] = await Promise.all([getResults(todayStr, sport), getEdges(todayStr, sport)])
-        setResults(r); setEdges(e); setLastUpdated(new Date())
+        const r = await getResults(todayStr, sport)
+        setResults(r)
+        if (view === "edges") setEdges(await getEdges(todayStr, sport))
+        setLastUpdated(new Date())
         setJustRefreshed(true)
         setTimeout(() => setJustRefreshed(false), 2000)
       } catch { /* silent */ }
     }, 5 * 60 * 1000)
     return () => clearInterval(interval)
-  }, [isToday, todayStr, sport])
+  }, [isToday, todayStr, sport, view])
 
-  // one board: each game once, with its market edge attached where odds exist
+  const isEdges = view === "edges"
+
+  // one board: each game once; in the Edges view, with its market edge attached
+  // where odds exist (Predictions view ignores edges entirely)
   const edgeByGame = {}
   for (const e of edges) edgeByGame[`${e.Away}@${e.Home}`] = e
   const board = predictions.map((p) => ({ ...p, edge: edgeByGame[`${p.Away}@${p.Home}`] || null }))
   // a "split" = the model's best-value bet is a different team than its pick
   const isSplit = (g) => g.edge && ((g.edge.Best_Bet === "Home") !== (g.Predicted_Winner === g.Home))
   const confBoard = board.filter((g) => g.Confidence * 100 >= minConfidence)
-  const filteredBoard = splitsOnly ? confBoard.filter(isSplit) : confBoard
+  const filteredBoard = (isEdges && splitsOnly) ? confBoard.filter(isSplit) : confBoard
   const oddsUnavailable = edgesError?.kind === "quota"
   const oddsLive = !!(status && status.odds_api_configured) && !oddsUnavailable
-  // value sort is meaningless with no odds — fall back to confidence
-  const effectiveMode = oddsUnavailable && boardMode === "value" ? "confidence" : boardMode
+  // "value" sort only exists in the Edges view, and is meaningless with no odds
+  const effectiveMode = isEdges
+    ? (oddsUnavailable && boardMode === "value" ? "confidence" : boardMode)
+    : (boardMode === "value" ? "confidence" : boardMode)
+  const sortOptions = isEdges
+    ? [["value", "Value"], ["confidence", "Conf"], ["time", "Time"]]
+    : [["confidence", "Conf"], ["time", "Time"]]
 
   const showBoard = isToday || isFuture
-  const showResults = isPast || (isToday && results.length > 0)
+  const showResults = !isEdges && (isPast || (isToday && results.length > 0))
   const confFill = `${((minConfidence - 50) / (90 - 50)) * 100}%`
 
   const liveMsg =
@@ -206,7 +240,7 @@ function App() {
             Line<span className="lab">Lab</span>
             <span className="caret">// {sport.toUpperCase()}</span>
           </h1>
-          <div className="status-strip"><StatsBar status={status} oddsLive={oddsLive} /></div>
+          <div className="status-strip"><StatsBar status={status} oddsLive={oddsLive} showOdds={isEdges} /></div>
           <button
             className="theme-toggle"
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -218,11 +252,15 @@ function App() {
       </header>
 
       <main className="content" id="linelab-panel" role="tabpanel" aria-label={`${sport.toUpperCase()} moneyline — ${selectedDate}`}>
-        <div className="status-strip-mobile"><StatsBar status={status} oddsLive={oddsLive} /></div>
+        <div className="status-strip-mobile"><StatsBar status={status} oddsLive={oddsLive} showOdds={isEdges} /></div>
 
         <div className="controls-row">
           <SportTabs selectedSport={sport} onSportSelect={handleSportSelect} />
           <BetTypeTabs selectedBetType={betType} onBetTypeSelect={setBetType} />
+        </div>
+
+        <div className="controls-row">
+          <ViewTabs selectedView={view} onViewSelect={handleViewSelect} />
         </div>
 
         <DateTabs selectedDate={selectedDate} onDateSelect={handleDateSelect} todayStr={todayStr} />
@@ -239,7 +277,7 @@ function App() {
           {minConfidence > 50 && (
             <button className="filter-clear" onClick={clearFilter}>Clear</button>
           )}
-          {showBoard && (
+          {isEdges && showBoard && (
             <button
               className={`splits-toggle ${splitsOnly ? "is-active" : ""}`}
               aria-pressed={splitsOnly}
@@ -255,7 +293,7 @@ function App() {
           )}
         </div>
 
-        <Legend />
+        <Legend view={view} />
 
         {/* screen-reader announcement of counts / state changes */}
         <div className="sr-only" aria-live="polite">{liveMsg}</div>
@@ -264,14 +302,17 @@ function App() {
           <section className="surface">
             <div className="surface-head">
               <span className="surface-tick" />
-              <h2 className="surface-title">The Board</h2>
+              <h2 className="surface-title">{isEdges ? "Edges" : "The Board"}</h2>
               {!loading && !error && (
                 <span className="surface-count mono">{filteredBoard.length}</span>
               )}
+              <span className="surface-note">
+                {isEdges ? "model vs. market — value in points" : "model win probabilities"}
+              </span>
               {!loading && !error && filteredBoard.length > 0 && (
                 <div className="sort" role="group" aria-label="Sort the board">
                   <span className="sort-k">Sort</span>
-                  {[["value", "Value"], ["confidence", "Conf"], ["time", "Time"]].map(([k, l]) => {
+                  {sortOptions.map(([k, l]) => {
                     const disabled = k === "value" && oddsUnavailable
                     return (
                       <button
@@ -287,13 +328,34 @@ function App() {
                 </div>
               )}
             </div>
-            <BoardTable
-              board={filteredBoard} loading={loading} error={error}
-              rawCount={board.length} threshold={minConfidence} onClear={clearFilter}
-              mode={effectiveMode} oddsUnavailable={oddsUnavailable}
-              splitsEmpty={splitsOnly && filteredBoard.length === 0 && confBoard.length > 0}
-              onShowAll={toggleSplits} onRetry={retry}
-            />
+            {isEdges ? (
+              <EdgesTable
+                board={filteredBoard} loading={loading} error={error}
+                rawCount={board.length} threshold={minConfidence} onClear={clearFilter}
+                mode={effectiveMode} oddsUnavailable={oddsUnavailable}
+                splitsEmpty={splitsOnly && filteredBoard.length === 0 && confBoard.length > 0}
+                onShowAll={toggleSplits} onRetry={retry}
+              />
+            ) : (
+              <PredictionsTable
+                board={filteredBoard} loading={loading} error={error}
+                rawCount={board.length} threshold={minConfidence} onClear={clearFilter}
+                mode={effectiveMode} onRetry={retry}
+              />
+            )}
+          </section>
+        )}
+
+        {isEdges && !showBoard && (
+          <section className="surface">
+            <div className="surface-head">
+              <span className="surface-tick" />
+              <h2 className="surface-title">Edges</h2>
+            </div>
+            <div className="state">
+              <div className="state-title">Edges are a live-odds feature</div>
+              <p className="state-msg">Pick today or an upcoming date to see model-vs-market value. Past dates show prediction results in the Predictions view.</p>
+            </div>
           </section>
         )}
 

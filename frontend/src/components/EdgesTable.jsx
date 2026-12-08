@@ -12,7 +12,7 @@ function sorter(mode) {
   return (a, b) => betEdgeOf(b) - betEdgeOf(a)   // value (default)
 }
 
-function BoardTable({ board, loading, error, rawCount = 0, threshold, onClear, mode = "value", oddsUnavailable = false, splitsEmpty = false, onShowAll, onRetry }) {
+function EdgesTable({ board, loading, error, rawCount = 0, threshold, onClear, mode = "value", oddsUnavailable = false, splitsEmpty = false, onShowAll, onRetry }) {
   if (loading) return <ReadingSkeleton />
 
   if (!error && splitsEmpty) {
@@ -148,4 +148,4 @@ function BoardTable({ board, loading, error, rawCount = 0, threshold, onClear, m
   )
 }
 
-export default BoardTable
+export default EdgesTable
