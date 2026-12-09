@@ -26,6 +26,7 @@ data/*
 !data/*_skater_box_*.csv
 !data/*_batter_box_*.csv
 !data/nhl_goalie_starts.csv
+!data/mlb_sp_starts_*.csv
 
 # Node
 frontend/node_modules/

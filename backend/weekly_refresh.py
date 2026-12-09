@@ -77,11 +77,18 @@ def refresh_mlb() -> None:
     if not cur.empty:
         print(f"  schedule: {upsert_schedule(cur):,} upserted")
 
-        # current-season batting box scores (injury/availability adjustment)
+        # current-season batting box scores (dormant hitter signal)
         try:
             S.refresh_player_box([S.CURRENT_SEASON])
         except Exception as e:
             print(f"  ⚠ player-box refresh failed: {e}")
+
+        # current-season starting-pitcher starts (the active pitcher-quality signal)
+        try:
+            n = S.refresh_pitcher_starts([S.CURRENT_SEASON])
+            print(f"  pitchers: {len(n):,} starter lines stored")
+        except Exception as e:
+            print(f"  ⚠ pitcher-starts refresh failed: {e}")
 
         # recompute the small per-player value template the web app reads
         try:

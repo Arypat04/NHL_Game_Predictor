@@ -110,24 +110,27 @@ class MLBPredictor:
         return self._lineup
 
     def _lineup_adj(self, home: str, away: str, target: pd.Timestamp) -> tuple[float, float]:
-        """Injury/availability adjustment in Elo points for (home, away) on
-        `target`. Applies ONLY to today/future games (the injury feed is
-        current-only). Falls back to (0, 0) on any missing data (team-only Elo)."""
+        """Lineup adjustment in Elo points for (home, away) on `target` — the
+        probable starting-pitcher quality delta (+ dormant hitter term). Applies
+        ONLY to today/future games (the probable-starter feed is current-only).
+        Falls back to (0, 0) on any missing data (team-only Elo)."""
         if target.normalize() < pd.Timestamp.now().normalize():
             return (0.0, 0.0)
         try:
-            return self._lineup_provider().adj(home, away)
+            return self._lineup_provider().adj(home, away, target.strftime("%Y-%m-%d"))
         except Exception:
             return (0.0, 0.0)
 
     def _lineup_note(self, home: str, away: str, target: pd.Timestamp) -> str | None:
-        """UI note about injuries in this game, e.g. 'LAD: Betts out', or None.
+        """UI note about this game's lineup, e.g. 'LAD: Skubal SP+', or None.
         Future games only (same reason as _lineup_adj)."""
         if target.normalize() < pd.Timestamp.now().normalize():
             return None
         try:
             prov = self._lineup_provider()
-            parts = [f"{t}: {n}" for t, n in ((home, prov.note(home)), (away, prov.note(away))) if n]
+            d = target.strftime("%Y-%m-%d")
+            parts = [f"{t}: {n}" for t, n in
+                     ((home, prov.note(home, d)), (away, prov.note(away, d))) if n]
             return "  ".join(parts) if parts else None
         except Exception:
             return None

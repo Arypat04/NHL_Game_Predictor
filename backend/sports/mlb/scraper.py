@@ -421,6 +421,123 @@ def refresh_player_box(seasons: list[int] | None = None) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
+# ---------------------------------------------------------------------------
+# Starting-pitcher data (for the pitcher-quality lineup signal)
+# ---------------------------------------------------------------------------
+
+def _ip_to_decimal(ip) -> float:
+    """MLB inningsPitched 'X.Y' (Y = outs, so 6.2 means 6⅔) → true decimal
+    innings (6.6667), matching the backfill's IP convention."""
+    try:
+        whole, _, outs = str(ip).partition(".")
+        return int(whole or 0) + (int(outs[:1]) if outs else 0) / 3.0
+    except Exception:
+        return 0.0
+
+
+def fetch_probable_starters(date_str: str) -> dict[str, str]:
+    """{team_abbrev: probable starting pitcher's full name} for the regular-season
+    games on `date_str` (YYYY-MM-DD) — the live predict-time input for the
+    pitcher-quality adjustment. Empty dict on any failure or an off-season /
+    no-game day, so a prediction never breaks on a missing feed. (A team playing a
+    doubleheader keeps its last listed starter — a rare edge case.)"""
+    data = api_get("/schedule", {"sportId": 1, "gameType": "R",
+                                 "date": date_str, "hydrate": "probablePitcher"})
+    out: dict[str, str] = {}
+    for d in (data or {}).get("dates", []):
+        for g in d.get("games", []):
+            if g.get("status", {}).get("codedGameState") == "D":    # postponed
+                continue
+            for side in ("home", "away"):
+                t = g["teams"][side]
+                abbr = team_abbrev(t["team"]["id"])
+                name = (t.get("probablePitcher") or {}).get("fullName")
+                if abbr and name:
+                    out[abbr] = name
+    return out
+
+
+def _starters(gamePk: int, date: str, season: int, home_id: int, away_id: int) -> list[dict]:
+    """Each team's STARTING pitcher line (IP/ER/K/BB) for a completed game —
+    the pitcher flagged gamesStarted==1, else the first pitcher listed."""
+    bx = api_get(f"/game/{gamePk}/boxscore")
+    if not bx or "teams" not in bx:
+        return []
+    rows = []
+    for side, tid in (("home", home_id), ("away", away_id)):
+        t = bx["teams"].get(side, {})
+        players = t.get("players", {})
+        starter_id = None
+        for pid in t.get("pitchers", []):
+            st = players.get(f"ID{pid}", {}).get("stats", {}).get("pitching", {})
+            if str(st.get("gamesStarted", "")) == "1":
+                starter_id = pid
+                break
+        if starter_id is None and t.get("pitchers"):
+            starter_id = t["pitchers"][0]
+        p = players.get(f"ID{starter_id}") if starter_id is not None else None
+        if not p:
+            continue
+        st = p.get("stats", {}).get("pitching", {})
+        rows.append({
+            "Date": date, "Season": season, "Team": team_abbrev(tid),
+            "Pitcher": p.get("person", {}).get("fullName"),
+            "IP": round(_ip_to_decimal(st.get("inningsPitched", 0)), 6),
+            "ER": int(st.get("earnedRuns", 0) or 0),
+            "K": int(st.get("strikeOuts", 0) or 0),
+            "BB": int(st.get("baseOnBalls", 0) or 0),
+        })
+    return rows
+
+
+def scrape_pitcher_starts(year: int) -> pd.DataFrame:
+    """Every completed game's two starting-pitcher lines for a season (one
+    DataFrame: Date, Season, Team, Pitcher, IP, ER, K, BB)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    sched = api_get("/schedule", {"sportId": 1, "season": year, "gameType": "R"})
+    events = []
+    for d in (sched or {}).get("dates", []):
+        for g in d.get("games", []):
+            if g.get("status", {}).get("abstractGameState") != "Final":
+                continue
+            events.append((g["gamePk"], g.get("officialDate"), year,
+                           g["teams"]["home"]["team"]["id"], g["teams"]["away"]["team"]["id"]))
+    print(f"  {year}: {len(events)} completed games → starter lines...")
+    rows = []
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        futs = [ex.submit(_starters, *e) for e in events]
+        for f in as_completed(futs):
+            rows += f.result()
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df = df.dropna(subset=["Pitcher"])
+        df["Date"] = pd.to_datetime(df["Date"])
+        df = df.sort_values(["Date", "Team"]).reset_index(drop=True)
+    return df
+
+
+def refresh_pitcher_starts(seasons: list[int] | None = None) -> pd.DataFrame:
+    """Scrape starting-pitcher lines for `seasons` (default: current) and write the
+    per-season CSV (mlb_sp_starts_{year}.csv). Returns the combined frame.
+
+    Feeds the offline pitcher-quality model (sports/mlb/pitcher_value.py). Like the
+    box scores it lives on disk, not Atlas; the historical 2023-25 base ships as
+    mlb_sp_starts_backfill.csv and the cron extends it with the current season."""
+    seasons = seasons or [CURRENT_SEASON]
+    frames = []
+    for year in seasons:
+        df = scrape_pitcher_starts(year)
+        if df.empty:
+            print(f"  ⚠ No starter data for {year}")
+            continue
+        out_csv = os.path.join(DATA_DIR, f"mlb_sp_starts_{year}.csv")
+        df.to_csv(out_csv, index=False)
+        print(f"  ✓ {out_csv}: {len(df):,} starts, {df['Pitcher'].nunique()} pitchers")
+        frames.append(df)
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
 

@@ -91,6 +91,7 @@ def test_clean_doc_handles_slash_keys_and_coercion():
 # -- player-value model + live lineup provider (pure, injected state) ---------
 
 import pandas as pd  # noqa: E402
+from sports.mlb import pitcher_value  # noqa: E402
 from sports.mlb import player_value  # noqa: E402
 from sports.mlb.lineup import MLBLineup  # noqa: E402
 
@@ -167,6 +168,120 @@ def test_value_table_feeds_injury_adjustment(monkeypatch):
     assert lu._team_adj("LAD") == pytest.approx(-35.0)
     # ... but the applied adjustment is zeroed while the signal is disabled.
     assert lu.adj("LAD", "SF") == (0.0, 0.0)
+
+
+# -- starting-pitcher quality model (pure, no network) ------------------------
+
+def _sp_frame():
+    """One team, three starters cycled across a season: an ace (K-heavy, few BB),
+    a mid-rotation arm, and a weak spot-starter (BB-heavy, few K)."""
+    specs = {"Ace": (6.0, 1, 10, 1), "Mid": (5.0, 2, 5, 3), "Spot": (4.0, 4, 2, 5)}
+    seq = ["Ace", "Mid", "Spot"] * 9          # 27 starts, 9 each (> MIN_PRIOR)
+    base = pd.Timestamp("2024-04-01")
+    rows = [(base + pd.Timedelta(days=2 * i), 2024, "LAD", name, *specs[name])
+            for i, name in enumerate(seq)]
+    return pd.DataFrame(rows, columns=["Date", "Season", "Team", "Pitcher",
+                                       "IP", "ER", "K", "BB"])
+
+
+def test_pitcher_quality_safe_on_empty():
+    assert pitcher_value.as_of_quality(pd.DataFrame()).empty
+    assert pitcher_value.historical_deltas(pd.DataFrame()) == {}
+    assert pitcher_value.pitcher_quality_table(pd.DataFrame()).empty
+    assert pitcher_value.team_profiles(pd.DataFrame()) == {}
+
+
+def test_pitcher_quality_has_no_outcome_leakage():
+    q = pitcher_value.as_of_quality(_sp_frame()).sort_values("Date")
+    ace = q[q["Pitcher"] == "Ace"].sort_values("Date")
+    # the ace's FIRST start is valued near league average, never his own dominance
+    assert ace.iloc[0]["quality"] < 1.0
+    # once he has a track record his as-of quality climbs toward his true level
+    # (shrinkage keeps it below the raw ~2.8, but well above the league start)
+    assert ace.iloc[-1]["quality"] > 1.5
+    assert ace.iloc[-1]["quality"] > ace.iloc[0]["quality"] + 1.0
+
+
+def test_ace_positive_delta_spot_negative():
+    q = pitcher_value.as_of_quality(_sp_frame())
+    ace_last = q[q["Pitcher"] == "Ace"].sort_values("Date").iloc[-1]
+    spot_last = q[q["Pitcher"] == "Spot"].sort_values("Date").iloc[-1]
+    assert ace_last["delta"] > 0                       # ace lifts the team above its typical starter
+    assert spot_last["delta"] < 0                      # spot-starter drops it below
+    assert pitcher_value.delta_to_elo(ace_last["delta"]) > 0
+    assert pitcher_value.delta_to_elo(spot_last["delta"]) < 0
+
+
+def test_team_profiles_and_starter_delta():
+    prof = pitcher_value.team_profiles(_sp_frame(), 2024)
+    assert "LAD" in prof and "Ace" in prof["LAD"]["pitchers"]
+    assert pitcher_value.starter_delta(prof["LAD"], "Ace") > 0
+    assert pitcher_value.starter_delta(prof["LAD"], "Spot") < 0
+    # an unknown probable starter yields no adjustment (never a guess)
+    assert pitcher_value.starter_delta(prof["LAD"], "Nobody McNoone") == 0.0
+    assert pitcher_value.starter_delta({}, "Ace") == 0.0
+
+
+# -- pitcher-quality signal wired into the lineup provider --------------------
+
+def _pitcher_profiles():
+    """Both teams rate an ace at +2.0 and a spot-starter at −2.0 vs a 0 baseline."""
+    pit = {"Ace Pitcher": 2.0, "Spot Guy": -2.0}
+    return {"LAD": {"baseline": 0.0, "pitchers": pit},
+            "SF": {"baseline": 0.0, "pitchers": pit}}
+
+
+def _empty_value_table():
+    return pd.DataFrame(columns=["Player", "Team", "GP", "Elo"])
+
+
+def test_compute_pitcher_profiles_empty_safe():
+    import sports.mlb.lineup as L
+    assert L.compute_pitcher_profiles(pd.DataFrame()) == {}
+
+
+def test_probable_ace_lifts_team_spot_drops(monkeypatch):
+    import sports.mlb.lineup as L
+    monkeypatch.setattr(L, "_fetch_injuries", lambda: {})
+    monkeypatch.setattr(L, "_fetch_probable_starters",
+                        lambda d: {"LAD": "Ace Pitcher", "SF": "Spot Guy"})
+    lu = L.MLBLineup(value_table=_empty_value_table(), pitcher_profiles=_pitcher_profiles())
+    h, a = lu.adj("LAD", "SF", "2025-06-15")
+    assert h == pytest.approx(L.pitcher_value.delta_to_elo(2.0))    # ace: +SCALE*2
+    assert a == pytest.approx(L.pitcher_value.delta_to_elo(-2.0))   # spot: −SCALE*2
+    assert h > 0 and a < 0
+
+
+def test_unknown_probable_starter_no_adjustment(monkeypatch):
+    import sports.mlb.lineup as L
+    monkeypatch.setattr(L, "_fetch_injuries", lambda: {})
+    monkeypatch.setattr(L, "_fetch_probable_starters", lambda d: {"LAD": "Nobody McNoone"})
+    lu = L.MLBLineup(value_table=_empty_value_table(), pitcher_profiles=_pitcher_profiles())
+    assert lu.adj("LAD", "SF", "2025-06-15") == (0.0, 0.0)
+
+
+def test_no_date_means_no_pitcher_fetch_or_adj(monkeypatch):
+    import sports.mlb.lineup as L
+    monkeypatch.setattr(L, "_fetch_injuries", lambda: {})
+    calls = {"n": 0}
+
+    def spy(d):
+        calls["n"] += 1
+        return {"LAD": "Ace Pitcher"}
+    monkeypatch.setattr(L, "_fetch_probable_starters", spy)
+    lu = L.MLBLineup(value_table=_empty_value_table(), pitcher_profiles=_pitcher_profiles())
+    # hitter signal disabled + no date → team-only Elo, and the feed isn't touched
+    assert lu.adj("LAD", "SF") == (0.0, 0.0)
+    assert calls["n"] == 0
+
+
+def test_pitcher_note_names_the_starter(monkeypatch):
+    import sports.mlb.lineup as L
+    monkeypatch.setattr(L, "_fetch_injuries", lambda: {})
+    monkeypatch.setattr(L, "_fetch_probable_starters", lambda d: {"LAD": "Ace Pitcher"})
+    lu = L.MLBLineup(value_table=_empty_value_table(), pitcher_profiles=_pitcher_profiles())
+    note = lu.note("LAD", "2025-06-15")
+    assert note is not None and "Pitcher" in note and "SP+" in note
 
 
 def test_predictions_payload_is_json_serializable(predictions):
