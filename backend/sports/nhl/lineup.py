@@ -41,6 +41,12 @@ PLAY_PROB = {
 }
 MIN_NOTE_ELO = 10.0
 
+# Elo-point multiplier on the summed availability deduction. 1.0 = subtract a
+# player's full value. Validated at 1.0 by the strict as-of walk-forward gate
+# (held-out 2025, skaters only): the adjustment beats team-only Elo and 1.0 sits
+# on the plateau (0.75–1.5). See the player-value-injury-model memory note.
+ADJ_SCALE = 1.0
+
 _SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
 
 
@@ -190,9 +196,11 @@ class NHLLineup:
 
     def adj(self, home: str, away: str) -> tuple[float, float]:
         self._ensure()
-        return (self._team_adj(home), self._team_adj(away))
+        return (self._team_adj(home) * ADJ_SCALE, self._team_adj(away) * ADJ_SCALE)
 
     def note(self, team: str) -> str | None:
+        if ADJ_SCALE <= 0.0:          # signal disabled → surface no injury note
+            return None
         self._ensure()
         outs, gtd = [], []
         for inj in self._injuries.get(team, []):

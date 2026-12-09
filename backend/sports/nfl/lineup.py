@@ -47,6 +47,15 @@ PLAY_PROB = {
 }
 MIN_NOTE_ELO = 10.0
 
+# Elo-point multiplier on the SKILL (non-QB) availability deduction only. The QB
+# signal is validated separately and carries its own SCALE in qb_value.py — this
+# knob must never scale it. Left at 1.0: the strict as-of gate found the non-QB
+# skill signal inert (box scores can't see OL/defense, so only ~11 skill players
+# carry any value; mean adjustment ~0.1 Elo, no measurable effect). Kept wired at
+# 1.0 rather than disabled because it is harmless and improves once the skill
+# value model does. See the player-value-injury-model memory note.
+ADJ_SCALE = 1.0
+
 
 def _load_qb_starts() -> pd.DataFrame:
     if os.getenv("MONGODB_URI"):
@@ -244,7 +253,8 @@ class NFLLineup:
         return -total
 
     def _team_adj(self, team: str) -> float:
-        return self._qb_adj(team) + self._skill_adj(team)
+        # QB unscaled (own validated SCALE); skill scaled by the outer knob.
+        return self._qb_adj(team) + self._skill_adj(team) * ADJ_SCALE
 
     def adj(self, home: str, away: str) -> tuple[float, float]:
         """(home_pts, away_pts) Elo-point lineup adjustment. (0, 0) when nothing

@@ -51,6 +51,12 @@ PLAY_PROB = {
 
 MIN_NOTE_ELO = 15.0        # only name reasonably valuable players in the UI note
 
+# Elo-point multiplier on the summed availability deduction. 1.0 = subtract a
+# player's full value. Validated at 1.0 by the strict as-of walk-forward gate
+# (held-out 2026): the adjustment is the strongest of the three non-QB signals
+# (AUC best at 1.0, plateau 0.5–1.0). See the player-value-injury-model memory note.
+ADJ_SCALE = 1.0
+
 
 def _load_box() -> pd.DataFrame:
     """Per-player box rows from every nba_player_box_*.csv on disk (training +
@@ -222,12 +228,14 @@ class NBALineup:
         """(home_pts, away_pts) Elo-point lineup adjustment. (0, 0) when nothing
         is known, so the caller falls back to team-only Elo."""
         self._ensure()
-        return (self._team_adj(home), self._team_adj(away))
+        return (self._team_adj(home) * ADJ_SCALE, self._team_adj(away) * ADJ_SCALE)
 
     def note(self, team: str) -> str | None:
         """Short UI label for a team's injury situation, e.g. 'Jokić out' or
         'Murray GTD', naming only reasonably valuable players. None when nothing
         notable is out."""
+        if ADJ_SCALE <= 0.0:          # signal disabled → surface no injury note
+            return None
         self._ensure()
         outs, gtd = [], []
         for inj in self._injuries.get(team, []):

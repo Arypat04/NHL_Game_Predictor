@@ -40,6 +40,16 @@ PLAY_PROB = {
 }
 MIN_NOTE_ELO = 10.0
 
+# Elo-point multiplier on the summed availability deduction. DISABLED (0.0): the
+# hitter-availability signal is net-NEGATIVE — it loses to team-only Elo on every
+# metric in both the directional and strict as-of gates (held-out 2026: acc
+# −0.8pp, AUC −0.9pp). Baseball sense: one bat in nine, and the dominant lever
+# (the starting pitcher) is unvalued here (the SP rotation signal failed its own
+# gate). Re-enable only once a pitcher-QUALITY value replaces it. Note is
+# suppressed while disabled so the UI never implies an adjustment we don't apply.
+# See the player-value-injury-model memory note.
+ADJ_SCALE = 0.0
+
 
 def _load_box() -> pd.DataFrame:
     """Per-batter box rows from every mlb_batter_box_*.csv on disk.
@@ -160,9 +170,11 @@ class MLBLineup:
 
     def adj(self, home: str, away: str) -> tuple[float, float]:
         self._ensure()
-        return (self._team_adj(home), self._team_adj(away))
+        return (self._team_adj(home) * ADJ_SCALE, self._team_adj(away) * ADJ_SCALE)
 
     def note(self, team: str) -> str | None:
+        if ADJ_SCALE <= 0.0:          # signal disabled → surface no injury note
+            return None
         self._ensure()
         outs, gtd = [], []
         for inj in self._injuries.get(team, []):

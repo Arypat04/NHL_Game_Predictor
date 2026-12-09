@@ -109,11 +109,17 @@ def _provider():
 
 
 def test_hitter_out_lowers_rating():
+    import sports.mlb.lineup as L
     lu = _provider()
     lu._injuries = {"LAD": [{"name": "Shohei Ohtani", "status": "Out"}]}
+    # the raw per-player value model still computes the deduction ...
     assert lu._team_adj("LAD") == pytest.approx(-35.0)
-    assert lu.adj("LAD", "SF") == (lu._team_adj("LAD"), 0.0)
-    assert lu.note("LAD") == "Ohtani out"
+    # ... but the hitter-availability signal is DISABLED in production
+    # (ADJ_SCALE=0 — net-negative vs team-only Elo in both lineup gates), so the
+    # applied adjustment and the UI note are suppressed.
+    assert L.ADJ_SCALE == 0.0
+    assert lu.adj("LAD", "SF") == (0.0, 0.0)
+    assert lu.note("LAD") is None
 
 
 def test_multiple_outs_sum():
@@ -157,8 +163,10 @@ def test_value_table_feeds_injury_adjustment(monkeypatch):
                         lambda: {"LAD": [{"name": "Shohei Ohtani", "status": "Out"}]})
     lu = L.MLBLineup(value_table=table)
     lu._ensure()
+    # the template feeds the raw value model (deduction computed) ...
     assert lu._team_adj("LAD") == pytest.approx(-35.0)
-    assert lu.adj("LAD", "SF") == (-35.0, 0.0)
+    # ... but the applied adjustment is zeroed while the signal is disabled.
+    assert lu.adj("LAD", "SF") == (0.0, 0.0)
 
 
 def test_predictions_payload_is_json_serializable(predictions):
