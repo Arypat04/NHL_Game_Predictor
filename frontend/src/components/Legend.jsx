@@ -44,6 +44,7 @@ export default function Legend({ view = "predictions" }) {
             </span>
             <span className="legend-item"><b>Pick</b> = model's winner</span>
             <span className="legend-item"><b>Confidence</b> = win probability of the pick</span>
+            <span className="legend-item"><b>Why this pick?</b> = who's playing &amp; how it moved the number</span>
           </>
         )}
         <span className="legend-orient">left = away · right = home · times ET</span>

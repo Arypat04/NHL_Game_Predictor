@@ -1,15 +1,18 @@
 import ProbScale from "./ProbScale"
+import WhyPopover from "./WhyPopover"
 import { byTime, splitTime, fmtPct } from "./format"
 import { ReadingSkeleton, surfaceStateFor } from "./States"
 
 /* The match predictor: each game once, led by the model's win probability, the
-   pick, and confidence. No odds, market, or edge — that lives in the Edges view. */
+   pick, and confidence. No odds, market, or edge — that lives in the Edges view.
+   Each game carries a "why" affordance that opens the lineup breakdown. */
 function sorter(mode) {
   if (mode === "time") return byTime
   return (a, b) => b.Confidence - a.Confidence   // confidence (default)
 }
 
-function PredictionsTable({ board, loading, error, rawCount = 0, threshold, onClear, mode = "confidence", onRetry }) {
+function PredictionsTable({ board, loading, error, rawCount = 0, threshold, onClear, mode = "confidence", onRetry,
+                            explainMap = {}, explainState = "idle", onNeedExplain }) {
   if (loading) return <ReadingSkeleton />
 
   const items = board || []
@@ -45,11 +48,12 @@ function PredictionsTable({ board, loading, error, rawCount = 0, threshold, onCl
                 <span className="r-code mono">{g.Home}</span>
                 {pickHome && <span className="r-pickflag">PICK</span>}
               </div>
-              {g.Lineup_Note && (
-                <div className="r-lineup" title="Lineup adjustment applied to this prediction">
-                  {g.Lineup_Note}
-                </div>
-              )}
+              <WhyPopover
+                game={g}
+                explain={explainMap[`${g.Away}@${g.Home}`]}
+                state={explainState}
+                onOpen={onNeedExplain}
+              />
             </div>
 
             <div className="r-scale">

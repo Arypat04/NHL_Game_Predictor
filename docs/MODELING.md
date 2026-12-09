@@ -10,7 +10,7 @@ sport's predictor under `backend/sports/<sport>/predictor.py` (e.g.
 
 ## 1. The model: Elo + margin-of-victory + rest
 
-Both sports use an **Elo rating model**. Every team has one number (start 1500)
+All four sports (NHL, MLB, NFL, NBA) use an **Elo rating model**. Every team has one number (start 1500)
 that moves after each game. There is no training, no model file, no feature
 pipeline — it is a dict of floats rebuilt in one cheap pass over completed games,
 which is why it loads instantly and sidesteps the free-tier memory/cold-start

@@ -38,4 +38,5 @@ async function req(path) {
 export const getPredictions = (date, sport = "nhl") => req(`/predictions?date=${date}&sport=${sport}`)
 export const getResults     = (date, sport = "nhl") => req(`/results?date=${date}&sport=${sport}`)
 export const getEdges       = (date, sport = "nhl") => req(`/edges?date=${date}&sport=${sport}`)
+export const getExplain     = (date, sport = "nhl") => req(`/explain?date=${date}&sport=${sport}`)
 export const getStatus      = (sport = "nhl")       => req(`/status?sport=${sport}`)

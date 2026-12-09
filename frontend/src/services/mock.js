@@ -24,6 +24,32 @@ const edges = [
   { Time: "10:30 PM", Away: "SEA", Home: "LAK", Best_Bet: "Away", Away_Odds: 290, Home_Odds: -300, Away_Edge: 0.043, Home_Edge: -0.043, Bookmaker: "Caesars" },
 ]
 
+// Per-game lineup breakdowns for the /explain endpoint (WhyPopover). A spread:
+// an away star out that swings it, a home game-time decision, and a game with
+// no lineup news (form only).
+const explains = [
+  {
+    Time: "7:00 PM", Away: "TOR", Home: "BOS",
+    base_home_prob: 0.579, final_home_prob: 0.631,
+    away_factors: [{ player: "Auston Matthews", status: "out", direction: "hurts", impact: "major", effect_elo: -38.0 }],
+    home_factors: [],
+    summary: "The model leans BOS (63%). Who's playing today shifts it about 5 points toward BOS.",
+  },
+  {
+    Time: "7:00 PM", Away: "MTL", Home: "TBL",
+    base_home_prob: 0.548, final_home_prob: 0.548,
+    away_factors: [], home_factors: [],
+    summary: "The model leans TBL (55%). No major lineup changes — this is the model on form alone.",
+  },
+  {
+    Time: "10:30 PM", Away: "SEA", Home: "LAK",
+    base_home_prob: 0.720, final_home_prob: 0.702,
+    away_factors: [],
+    home_factors: [{ player: "Anze Kopitar", status: "game-time decision", direction: "hurts", impact: "notable", effect_elo: -9.0 }],
+    summary: "The model leans LAK (70%). Who's playing today shifts it about 2 points toward SEA.",
+  },
+]
+
 const results = [
   { Time: "7:00 PM", Status: "Final", Away: "TOR", Home: "BOS", Actual_Winner: "BOS", Predicted_Winner: "BOS", Correct: true,  Away_Score: 2, Home_Score: 4 },
   { Time: "7:00 PM", Status: "Final", Away: "MTL", Home: "TBL", Actual_Winner: "MTL", Predicted_Winner: "TBL", Correct: false, Away_Score: 3, Home_Score: 1 },
@@ -70,6 +96,7 @@ export async function mockReq(path) {
 
   if (path.startsWith("/status")) return status
   if (path.startsWith("/predictions")) return structuredClone(predictions)
+  if (path.startsWith("/explain")) return structuredClone(explains)
   if (path.startsWith("/edges")) return structuredClone(edges)
   if (path.startsWith("/results")) return structuredClone(results)
   return {}

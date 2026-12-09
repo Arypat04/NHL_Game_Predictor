@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react"
+import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import DateTabs from "./components/DateTabs"
 import PredictionsTable from "./components/PredictionsTable"
 import EdgesTable from "./components/EdgesTable"
@@ -9,7 +9,7 @@ import SportTabs from "./components/SportTabs"
 import ViewTabs from "./components/ViewTabs"
 import Legend from "./components/Legend"
 import { IconSun, IconMoon } from "./components/Icons"
-import { getPredictions, getResults, getStatus, toAPIDate, getEdges } from "./services/api"
+import { getPredictions, getResults, getStatus, toAPIDate, getEdges, getExplain } from "./services/api"
 import "./App.css"
 
 function App() {
@@ -59,6 +59,27 @@ function App() {
 
   const [edges, setEdges] = useState([])
   const [edgesError, setEdgesError] = useState(null)
+
+  // Per-game lineup "why" breakdown — a separate, lazily-fetched layer so the
+  // default board stays lean. Loaded the first time any game's card is opened
+  // for the current date+sport, then cached; reset when date or sport changes.
+  const [explainMap, setExplainMap] = useState({})
+  const [explainState, setExplainState] = useState("idle")   // idle|loading|ready|error
+  const explainKeyRef = useRef(null)
+  const ensureExplain = useCallback(() => {
+    const key = `${selectedDate}|${sport}`
+    if (explainKeyRef.current === key) return    // already loading/loaded for this slate
+    explainKeyRef.current = key
+    setExplainState("loading"); setExplainMap({})
+    getExplain(selectedDate, sport)
+      .then((rows) => {
+        if (explainKeyRef.current !== key) return
+        const map = {}
+        for (const r of rows) map[`${r.Away}@${r.Home}`] = r
+        setExplainMap(map); setExplainState("ready")
+      })
+      .catch(() => { if (explainKeyRef.current === key) setExplainState("error") })
+  }, [selectedDate, sport])
 
   const [status, setStatus] = useState(null)
   const [lastUpdated, setLastUpdated] = useState(null)
@@ -133,6 +154,7 @@ function App() {
       setLoading(true); setResultsLoading(true)
       setError(null); setResultsError(null)
       setPredictions([]); setResults([])
+      explainKeyRef.current = null; setExplainMap({}); setExplainState("idle")
 
       try { const d = await getPredictions(selectedDate, sport); if (!cancelled) setPredictions(d) }
       catch (err) { if (!cancelled) setError(err) }
@@ -341,6 +363,7 @@ function App() {
                 board={filteredBoard} loading={loading} error={error}
                 rawCount={board.length} threshold={minConfidence} onClear={clearFilter}
                 mode={effectiveMode} onRetry={retry}
+                explainMap={explainMap} explainState={explainState} onNeedExplain={ensureExplain}
               />
             )}
           </section>

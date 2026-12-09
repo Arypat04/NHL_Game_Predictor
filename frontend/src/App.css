@@ -91,6 +91,17 @@
   background: var(--rule); color: var(--ink-faint);
 }
 
+/* View switch: the match predictor leads; the Edges tab reads as a subordinate
+   odds layer (lighter weight + a small "odds" tag) until it's the active view. */
+.seg--views .seg-btn--aux { font-weight: 500; color: var(--ink-faint); }
+.seg--views .seg-btn--aux:hover:not(.is-active) { color: var(--ink-dim); }
+.seg-tag {
+  font-family: var(--font-mono); font-size: 9px; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; padding: 1px 4px; border-radius: 3px;
+  background: var(--rule); color: var(--ink-faint);
+}
+.seg--views .seg-btn--aux.is-active .seg-tag { background: rgba(0,0,0,0.18); color: var(--signal-ink); }
+
 .datestrip {
   display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px;
   margin-bottom: 16px; scrollbar-width: none;
@@ -187,11 +198,74 @@
   color: var(--signal); border: 1px solid var(--signal); border-radius: 3px; padding: 0 4px;
   line-height: 1.5;
 }
-/* lineup note (e.g. "NE: QB Out") — a key starter change folded into the model */
-.r-lineup {
+/* lineup "why" affordance — opens the breakdown card (WhyPopover) ----------- */
+.why { position: relative; margin-top: 2px; min-width: 0; }
+.why-trigger {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  background: none; border: none; padding: 2px 0; cursor: pointer;
   font-family: var(--font-mono); font-size: 10px; font-weight: 500; letter-spacing: 0.02em;
-  color: var(--warn, #c2703d); margin-top: 1px;
+  color: var(--ink-faint);
 }
+.why-trigger:hover { color: var(--ink-dim); }
+.why-trigger.has-note .why-note { color: var(--warn); }
+.why-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.why-caret {
+  flex: none; width: 0; height: 0;
+  border-left: 3px solid transparent; border-right: 3px solid transparent;
+  border-top: 4px solid currentColor; opacity: 0.7; transition: transform 0.12s;
+}
+.why-trigger[aria-expanded="true"] .why-caret { transform: rotate(180deg); }
+
+/* the breakdown card (portaled to <body>, fixed-positioned by WhyPopover) */
+.why-card {
+  position: fixed; z-index: 60; width: 340px; max-width: calc(100vw - 24px);
+  background: var(--panel); border: 1px solid var(--rule-strong); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop); padding: 13px 14px 12px; font-family: var(--font-ui);
+  animation: why-in 0.12s ease-out;
+}
+.why-card.is-above { transform-origin: bottom; }
+@keyframes why-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+
+.why-head { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; }
+.why-tick { width: 6px; height: 6px; background: var(--signal); border-radius: 1px; transform: rotate(45deg); flex: none; }
+.why-title { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-dim); }
+.why-loading { font-size: 12px; color: var(--ink-dim); padding: 4px 2px; font-family: var(--font-mono); }
+
+/* before/after bar (ProbShift): away left · home right */
+.shift { display: flex; flex-direction: column; gap: 7px; margin-bottom: 11px; }
+.shift-track { position: relative; height: 6px; background: var(--panel-hi); border: 1px solid var(--rule); border-radius: 99px; }
+.shift-tick { position: absolute; top: 50%; width: 1px; height: 6px; background: var(--rule-strong); transform: translate(-50%, -50%); }
+.shift-tick.is-mid { height: 9px; opacity: 0.85; }
+.shift-band { position: absolute; top: 50%; height: 6px; background: var(--signal-dim); border-radius: 99px; transform: translateY(-50%); }
+.shift-mk { position: absolute; top: 50%; width: 10px; height: 10px; border-radius: 50%; transform: translate(-50%, -50%); }
+.shift-mk--base { background: var(--panel); border: 2px solid var(--market); }
+.shift-mk--final { background: var(--signal); box-shadow: 0 0 0 2px var(--panel); }
+.shift-legend { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.shift-cap { font-family: var(--font-mono); font-size: 10px; font-weight: 600; color: var(--ink-faint); letter-spacing: 0.04em; }
+.shift-reads { display: flex; gap: 12px; }
+.shift-read { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--ink-dim); font-family: var(--font-mono); }
+.shift-read b { color: var(--ink); font-weight: 600; }
+.shift-swatch { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.shift-swatch--base { border: 2px solid var(--market); }
+.shift-swatch--final { background: var(--signal); }
+
+/* factor groups — named players and how each moves the number */
+.why-groups { display: flex; flex-direction: column; gap: 9px; margin-bottom: 10px; }
+.why-team { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-faint); margin-bottom: 4px; }
+.why-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.why-factor { display: flex; align-items: baseline; gap: 7px; font-size: 12px; }
+.why-player { color: var(--ink); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.why-status { color: var(--ink-faint); font-family: var(--font-mono); font-size: 10px; white-space: nowrap; }
+.why-dir {
+  margin-left: auto; flex: none; font-family: var(--font-mono); font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.05em; text-transform: uppercase; padding: 0 4px; border-radius: 3px;
+}
+.why-dir.is-helps { color: var(--signal); background: var(--signal-dim); }
+.why-dir.is-hurts { color: var(--counter); background: var(--counter-dim); }
+.why-dir.is-even { color: var(--ink-faint); }
+
+.why-none { font-size: 12px; color: var(--ink-dim); margin: 0 0 10px; line-height: 1.4; }
+.why-summary { font-size: 12.5px; color: var(--ink-dim); margin: 0; line-height: 1.45; padding-top: 10px; border-top: 1px solid var(--rule); }
 
 /* the signature scale sits in its own column */
 .r-scale { min-width: 0; }
