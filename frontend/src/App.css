@@ -63,6 +63,62 @@
 }
 .theme-toggle:hover { color: var(--ink); border-color: var(--rule-strong); background: var(--panel-hi); }
 
+.help-toggle {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; border-radius: var(--r-md);
+  border: 1px solid var(--rule); color: var(--ink-dim); background: var(--panel);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.help-toggle:hover { color: var(--signal); border-color: var(--rule-strong); background: var(--panel-hi); }
+
+/* ── "How the model works" modal (portaled to <body>) ───────────────────── */
+.howto-overlay {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px; overflow-y: auto;
+  background: color-mix(in srgb, var(--ground) 62%, transparent);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  animation: howto-fade 0.14s ease-out;
+}
+@keyframes howto-fade { from { opacity: 0; } to { opacity: 1; } }
+.howto {
+  width: 100%; max-width: 340px;
+  background: var(--panel); border: 1px solid var(--rule-strong); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop); padding: 14px 16px 16px; font-family: var(--font-ui);
+  animation: howto-rise 0.16s ease-out;
+}
+@keyframes howto-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+.howto-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.howto-tick { width: 6px; height: 6px; background: var(--signal); border-radius: 1px; transform: rotate(45deg); flex: none; }
+.howto-title { font-size: 13px; font-weight: 800; letter-spacing: -0.01em; color: var(--ink); }
+.howto-x {
+  margin-left: auto; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: var(--r-sm);
+  border: 1px solid var(--rule); color: var(--ink-dim); background: var(--panel);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.howto-x:hover { color: var(--ink); border-color: var(--rule-strong); background: var(--panel-hi); }
+
+.howto-lede { font-size: 12px; color: var(--ink-faint); line-height: 1.45; margin: 0 0 13px; }
+
+.howto-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 11px; }
+.howto-step { display: flex; gap: 10px; align-items: flex-start; }
+.howto-num {
+  flex: none; width: 20px; height: 20px; border-radius: 50%; margin-top: 1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: var(--signal);
+  background: var(--signal-dim); border: 1px solid color-mix(in srgb, var(--signal) 35%, transparent);
+}
+.howto-p { font-size: 12.5px; color: var(--ink-dim); line-height: 1.45; margin: 0; }
+.howto-p b { color: var(--ink); font-weight: 700; }
+.howto-dir {
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 600;
+  letter-spacing: 0.05em; text-transform: uppercase; padding: 0 4px; border-radius: 3px; white-space: nowrap;
+}
+.howto-dir.is-helps { color: var(--signal); background: var(--signal-dim); }
+.howto-dir.is-hurts { color: var(--counter); background: var(--counter-dim); }
+
 /* ── Content ────────────────────────────────────────────────────────────── */
 .content { max-width: var(--maxw); margin: 0 auto; padding: 24px; }
 

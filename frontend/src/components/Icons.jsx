@@ -71,3 +71,17 @@ export const IconTie = (p) => (
 export const IconFilter = (p) => (
   <Svg {...p}><path d="M3 5h18M6 12h12M10 19h4" /></Svg>
 )
+
+/* question mark in a ring — "how it works" affordance */
+export const IconHelp = (p) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9.4 9.2a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.1-2.6 4" />
+    <path d="M12 17.3h.01" />
+  </Svg>
+)
+
+/* X — close a dialog */
+export const IconClose = (p) => (
+  <Svg {...p}><path d="M6 6l12 12M18 6 6 18" /></Svg>
+)

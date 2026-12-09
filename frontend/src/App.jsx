@@ -8,6 +8,7 @@ import BetTypeTabs from "./components/BetTypeTabs"
 import SportTabs from "./components/SportTabs"
 import ViewTabs from "./components/ViewTabs"
 import Legend from "./components/Legend"
+import HowItWorks from "./components/HowItWorks"
 import { IconSun, IconMoon } from "./components/Icons"
 import { getPredictions, getResults, getStatus, toAPIDate, getEdges, getExplain } from "./services/api"
 import "./App.css"
@@ -263,6 +264,7 @@ function App() {
             <span className="caret">// {sport.toUpperCase()}</span>
           </h1>
           <div className="status-strip"><StatsBar status={status} oddsLive={oddsLive} showOdds={isEdges} /></div>
+          <HowItWorks />
           <button
             className="theme-toggle"
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
