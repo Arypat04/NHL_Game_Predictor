@@ -284,6 +284,31 @@ def test_pitcher_note_names_the_starter(monkeypatch):
     assert note is not None and "Pitcher" in note and "SP+" in note
 
 
+# -- /explain breakdown -------------------------------------------------------
+
+def test_factors_name_probable_starters(monkeypatch):
+    import sports.mlb.lineup as L
+    monkeypatch.setattr(L, "_fetch_injuries", lambda: {})
+    monkeypatch.setattr(L, "_fetch_probable_starters",
+                        lambda d: {"LAD": "Ace Pitcher", "SF": "Spot Guy"})
+    lu = L.MLBLineup(value_table=_empty_value_table(), pitcher_profiles=_pitcher_profiles())
+    f = lu.factors("LAD", "SF", "2025-06-15")
+    assert [x["player"] for x in f["LAD"]] == ["Ace Pitcher"]
+    assert f["LAD"][0]["status"] == "starting pitcher"
+    assert f["LAD"][0]["effect"] > 0 and f["SF"][0]["effect"] < 0   # ace helps, spot hurts
+
+
+def test_explain_date_has_per_game_breakdown(predictor):
+    date = first_date_with_games(predictor, SCHEDULE_CSV)
+    rows = predictor.explain_date(date)
+    assert rows and isinstance(rows, list)
+    r = rows[0]
+    for key in ("Home", "Away", "base_home_prob", "final_home_prob",
+                "home_factors", "away_factors", "summary"):
+        assert key in r
+    assert 0.0 <= r["base_home_prob"] <= 1.0 and 0.0 <= r["final_home_prob"] <= 1.0
+
+
 def test_predictions_payload_is_json_serializable(predictions):
     # an all-None optional column (e.g. Lineup_Note with nothing flagged) must not
     # become NaN — FastAPI's response render rejects NaN (allow_nan=False) -> 500

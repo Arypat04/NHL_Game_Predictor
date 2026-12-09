@@ -57,6 +57,10 @@ MIN_NOTE_ELO = 15.0        # only name reasonably valuable players in the UI not
 # (AUC best at 1.0, plateau 0.5–1.0). See the player-value-injury-model memory note.
 ADJ_SCALE = 1.0
 
+# Smallest |Elo| a single player's absence must move the number to be listed as
+# a factor in the /explain breakdown — keeps negligible injuries out of the UI.
+MIN_FACTOR_ELO = 1.0
+
 
 def _load_box() -> pd.DataFrame:
     """Per-player box rows from every nba_player_box_*.csv on disk (training +
@@ -229,6 +233,26 @@ class NBALineup:
         is known, so the caller falls back to team-only Elo."""
         self._ensure()
         return (self._team_adj(home) * ADJ_SCALE, self._team_adj(away) * ADJ_SCALE)
+
+    def factors(self, home: str, away: str) -> dict:
+        """Itemized lineup factors for both teams (for the /explain breakdown).
+        Each factor is {player, status, effect}; `effect` is the signed Elo
+        contribution to that player's own team (− hurts, + helps)."""
+        self._ensure()
+        return {home: self._team_factors(home), away: self._team_factors(away)}
+
+    def _team_factors(self, team: str) -> list[dict]:
+        out = []
+        for inj in self._injuries.get(team, []):
+            play_prob = PLAY_PROB.get(inj.get("status"), 1.0)
+            if play_prob >= 1.0:
+                continue
+            eff = -self._value_of(team, inj.get("name")) * (1.0 - play_prob) * ADJ_SCALE
+            if abs(eff) < MIN_FACTOR_ELO:
+                continue
+            out.append({"player": inj.get("name"), "status": inj.get("status"), "effect": eff})
+        out.sort(key=lambda f: f["effect"])   # most harmful first
+        return out
 
     def note(self, team: str) -> str | None:
         """Short UI label for a team's injury situation, e.g. 'Jokić out' or

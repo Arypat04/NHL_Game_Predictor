@@ -294,6 +294,19 @@ def get_predictions(request: Request, date: str, sport: str = "nhl"):
     return payload
 
 
+@app.get("/explain")
+def get_explain(request: Request, date: str, sport: str = "nhl"):
+    """Per-game 'why' breakdown for a date: the model's base (team form only)
+    vs final (today's lineup) win probability, the itemized lineup factors
+    (named players, their status, and how each moves the number), and a plain
+    one-line summary. Powers the lineup hover and the 'how the model decides'
+    card. Lineup detail is only populated for today/future dates (the injury
+    and probable-starter feeds are current-only)."""
+    predictor = get_predictor(request, sport)
+    rows = predictor.explain_date(date)
+    return rows or []
+
+
 @app.get("/status")
 def get_status(request: Request, sport: str = "nhl"):
     sport = sport.lower()

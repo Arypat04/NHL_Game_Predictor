@@ -254,6 +254,22 @@ class MLBLineup:
         a = self._team_adj(away) * ADJ_SCALE + self._pitcher_elo(away, date)
         return (h, a)
 
+    def factors(self, home: str, away: str, date: str | None = None) -> dict:
+        """Itemized lineup factors for both teams (for the /explain breakdown).
+        The probable starting pitcher is the headline factor and is listed
+        whenever known (even near-neutral), since the pitching matchup is the
+        story in baseball. Hitter availability is disabled (ADJ_SCALE=0)."""
+        self._ensure()
+        return {home: self._team_factors(home, date), away: self._team_factors(away, date)}
+
+    def _team_factors(self, team: str, date: str | None) -> list[dict]:
+        out = []
+        starter = self._probable_for(date).get(team)
+        if starter and self._profiles.get(team):
+            out.append({"player": starter, "status": "starting pitcher",
+                        "effect": self._pitcher_elo(team, date)})
+        return out
+
     def note(self, team: str, date: str | None = None) -> str | None:
         """Short UI label for this team's lineup situation — the probable starter
         when he moves the line, plus any hitter outs while that signal is enabled.

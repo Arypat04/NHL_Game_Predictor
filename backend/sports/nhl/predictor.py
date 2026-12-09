@@ -26,6 +26,7 @@ import warnings
 import pandas as pd
 
 import elo
+from .. import explain
 from .teams import TEAM_NAME_TO_ABBREV  # re-exported for scraper/main imports
 from seasons import TRAIN_WINDOW
 from paths import DATA_DIR
@@ -165,6 +166,51 @@ class NHLPredictor:
             return self._lineup_provider().adj(home, away)
         except Exception:
             return (0.0, 0.0)
+
+    def _lineup_factors(self, home: str, away: str, target: pd.Timestamp) -> dict:
+        """Itemized lineup factors for the /explain breakdown. Future games only
+        (same current-only reason as _lineup_adj); {} otherwise. Never raises."""
+        if target.normalize() < pd.Timestamp.now().normalize():
+            return {}
+        try:
+            return self._lineup_provider().factors(home, away)
+        except Exception:
+            return {}
+
+    def explain_date(self, date_str: str) -> list[dict] | None:
+        """Per-game 'why' breakdown: base (form-only) vs final (lineup-adjusted)
+        win probability plus the itemized lineup factors. Mirrors predict_date's
+        as-of, no-leakage model fit."""
+        try:
+            target = (pd.Timestamp.now().normalize() if date_str.lower() == "today"
+                      else pd.to_datetime(date_str))
+        except Exception:
+            return None
+
+        games = self._schedule[(self._schedule["Date"] == target) &
+                               (self._schedule["Home_Away"] == "Home")].copy()
+        if games.empty:
+            return None
+
+        model = elo.Elo.for_sport("nhl").fit(self._results[self._results["Date"] < target])
+
+        rows = []
+        for _, g in games.iterrows():
+            home = g["Team"]
+            away = g.get("Opp_abbrev") or TEAM_NAME_TO_ABBREV.get(g.get("Opp", ""))
+            if not away:
+                continue
+            rest_h, rest_a = self._rest(home, target), self._rest(away, target)
+            base = model.prob_home(home, away, rest_h, rest_a, 0.0, 0.0)
+            adj_home, adj_away = self._lineup_adj(home, away, target)
+            final = model.prob_home(home, away, rest_h, rest_a, adj_home, adj_away)
+            rows.append(explain.build_game_explain(
+                home=home, away=away, time=g.get("Time", ""),
+                base_home_p=base, final_home_p=final,
+                factors=self._lineup_factors(home, away, target)))
+
+        rows.sort(key=lambda r: r.get("Time") or "")
+        return rows or None
 
     # -- prediction ---------------------------------------------------------
 

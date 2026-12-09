@@ -47,6 +47,10 @@ MIN_NOTE_ELO = 10.0
 # on the plateau (0.75–1.5). See the player-value-injury-model memory note.
 ADJ_SCALE = 1.0
 
+# Smallest |Elo| a single player's absence must move the number to be listed as
+# a factor in the /explain breakdown — keeps negligible scratches out of the UI.
+MIN_FACTOR_ELO = 1.0
+
 _SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
 
 
@@ -197,6 +201,26 @@ class NHLLineup:
     def adj(self, home: str, away: str) -> tuple[float, float]:
         self._ensure()
         return (self._team_adj(home) * ADJ_SCALE, self._team_adj(away) * ADJ_SCALE)
+
+    def factors(self, home: str, away: str) -> dict:
+        """Itemized lineup factors for both teams (for the /explain breakdown).
+        Each factor is {player, status, effect}; `effect` is the signed Elo
+        contribution to that player's own team (− hurts, + helps)."""
+        self._ensure()
+        return {home: self._team_factors(home), away: self._team_factors(away)}
+
+    def _team_factors(self, team: str) -> list[dict]:
+        out = []
+        for inj in self._injuries.get(team, []):
+            play_prob = PLAY_PROB.get(inj.get("status"), 1.0)
+            if play_prob >= 1.0:
+                continue
+            eff = -self._value_of(team, inj.get("name")) * (1.0 - play_prob) * ADJ_SCALE
+            if abs(eff) < MIN_FACTOR_ELO:
+                continue
+            out.append({"player": inj.get("name"), "status": inj.get("status"), "effect": eff})
+        out.sort(key=lambda f: f["effect"])   # most harmful first
+        return out
 
     def note(self, team: str) -> str | None:
         if ADJ_SCALE <= 0.0:          # signal disabled → surface no injury note
